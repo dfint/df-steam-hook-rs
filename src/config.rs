@@ -223,7 +223,8 @@ mod tests {
     fn new() -> Self {
       let id = TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
       let dir = std::env::temp_dir().join(format!("dfint_hook_test_{}_{}", std::process::id(), id));
-      std::fs::create_dir_all(&dir).unwrap();
+      let _ = std::fs::remove_dir_all(&dir);
+      std::fs::create_dir(&dir).unwrap();
       Self(dir)
     }
 
