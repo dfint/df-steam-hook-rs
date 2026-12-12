@@ -248,6 +248,7 @@ dependencies = [
  "retour",
  "serde",
  "serde_derive",
+ "sha2",
  "simple-logging",
  "static_init",
  "toml",
