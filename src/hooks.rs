@@ -306,7 +306,13 @@ fn standardstringentry(src: *const u8, maxlen: usize, flag: u8, events_ptr: *con
       }
     }
 
-    any_valid || original!(content.as_ptr(), maxlen, flag, events_ptr, utf_a.as_ptr())
+    // Always call original! so DF runs its housekeeping (notably `events.clear()`),
+    // passing an empty text-input buffer when we already consumed non-ASCII input to
+    // prevent DF from inserting duplicate characters when `STRINGENTRY_SYMBOLS` is set.
+    let empty_utf = [0u32; 8];
+    let utf_ptr = if any_valid { empty_utf.as_ptr() } else { utf_a.as_ptr() };
+    let orig_res = original!(content.as_ptr(), maxlen, flag, events_ptr, utf_ptr);
+    any_valid || orig_res
   }
 }
 
