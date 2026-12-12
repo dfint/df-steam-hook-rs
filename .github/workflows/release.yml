@@ -27,7 +27,6 @@ jobs:
         uses: actions/download-artifact@v8
         id: download
         with:
-          pattern: artifact-*
           merge-multiple: true
           path: release
 
