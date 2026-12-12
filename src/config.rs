@@ -152,20 +152,17 @@ impl Config {
 
   #[cfg(target_os = "linux")]
   fn resolve_linux_checksum(exe_path: &Path, backup_path: &Path, patch_id_path: &Path) -> Result<u32> {
+    let (live_digest, live_crc) = Self::hash_file_sha256_and_crc32(exe_path)?;
     if let Some([original, previous, next]) = Self::read_patch_identity(patch_id_path) {
-      if let Ok(live_digest) = Self::sha256_file(exe_path) {
-        if (live_digest == previous || live_digest == next) && live_digest != original {
-          if let Ok(backup_digest) = Self::sha256_file(backup_path) {
-            if backup_digest == original {
-              if let Ok(crc) = Self::crc32_file(backup_path) {
-                return Ok(crc);
-              }
-            }
+      if (live_digest == previous || live_digest == next) && live_digest != original {
+        if let Ok((backup_digest, backup_crc)) = Self::hash_file_sha256_and_crc32(backup_path) {
+          if backup_digest == original {
+            return Ok(backup_crc);
           }
         }
       }
     }
-    Self::crc32_file(exe_path)
+    Ok(live_crc)
   }
 
   #[cfg(target_os = "linux")]
@@ -182,33 +179,26 @@ impl Config {
   }
 
   #[cfg(target_os = "linux")]
-  fn sha256_file(path: &Path) -> Result<[u8; 32]> {
+  fn hash_file_sha256_and_crc32(path: &Path) -> Result<([u8; 32], u32)> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
+    let mut sha256 = Sha256::new();
+    let mut crc32 = checksum::crc32::Crc32::new();
     let mut buf = [0u8; 65536];
     loop {
       let n = file.read(&mut buf)?;
       if n == 0 {
         break;
       }
-      hasher.update(&buf[..n]);
+      sha256.update(&buf[..n]);
+      crc32.update(&buf[..n]);
     }
+    crc32.finalize();
     let mut digest = [0u8; 32];
-    digest.copy_from_slice(hasher.finalize().as_slice());
-    Ok(digest)
-  }
-
-  #[cfg(target_os = "linux")]
-  fn crc32_file(path: &Path) -> Result<u32> {
-    let path_str = path.to_str().context("Non-UTF8 executable path")?;
-    let mut crc = checksum::crc::Crc::new(path_str);
-    match crc.checksum() {
-      Ok(checksum) => Ok(checksum.crc32),
-      Err(e) => Err(anyhow!("Checksum error {:?}", e).into()),
-    }
+    digest.copy_from_slice(sha256.finalize().as_slice());
+    Ok((digest, crc32.getsum()))
   }
 
   fn parse_toml<T: for<'de> serde::Deserialize<'de>>(path: &str) -> Result<T> {
@@ -254,6 +244,10 @@ mod tests {
     out
   }
 
+  fn crc32_of(path: &Path) -> u32 {
+    Config::hash_file_sha256_and_crc32(path).unwrap().1
+  }
+
   fn write_patch_id(path: &Path, original: [u8; 32], previous: [u8; 32], next: [u8; 32]) {
     let mut buf = Vec::with_capacity(96);
     buf.extend_from_slice(&original);
@@ -272,7 +266,7 @@ mod tests {
     std::fs::write(&exe, b"live-binary").unwrap();
     std::fs::write(&bak, b"backup-binary").unwrap();
 
-    let expected = Config::crc32_file(&exe).unwrap();
+    let expected = crc32_of(&exe);
     let actual = Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap();
     assert_eq!(actual, expected);
   }
@@ -289,7 +283,7 @@ mod tests {
     let next_bytes = b"patched-v2-dwarfort";
 
     std::fs::write(&bak, orig_bytes).unwrap();
-    let expected = Config::crc32_file(&bak).unwrap();
+    let expected = crc32_of(&bak);
 
     // Case 1: live matches `next`
     std::fs::write(&exe, next_bytes).unwrap();
@@ -329,14 +323,14 @@ mod tests {
     std::fs::write(&exe, updated_bytes).unwrap();
     assert_eq!(
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
-      Config::crc32_file(&exe).unwrap()
+      crc32_of(&exe)
     );
 
     // Live matches original (unpatched)
     std::fs::write(&exe, orig_bytes).unwrap();
     assert_eq!(
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
-      Config::crc32_file(&exe).unwrap()
+      crc32_of(&exe)
     );
   }
 
@@ -353,7 +347,7 @@ mod tests {
 
     assert_eq!(
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
-      Config::crc32_file(&exe).unwrap()
+      crc32_of(&exe)
     );
   }
 
@@ -378,14 +372,14 @@ mod tests {
     // Missing .bak
     assert_eq!(
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
-      Config::crc32_file(&exe).unwrap()
+      crc32_of(&exe)
     );
 
     // Corrupt / mismatched .bak
     std::fs::write(&bak, b"wrong-backup-bytes").unwrap();
     assert_eq!(
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
-      Config::crc32_file(&exe).unwrap()
+      crc32_of(&exe)
     );
   }
 }
