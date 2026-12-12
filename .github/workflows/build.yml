@@ -41,7 +41,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Install linux build deps
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt install libxi-dev
           sudo apt install libxtst-dev
@@ -52,14 +52,14 @@ jobs:
 
       - name: Upload artifact (win)
         uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-latest'
+        if: runner.os == 'Windows'
         with:
           name: dfint_hook.dll
           path: ./target/release/dfint_hook.dll
 
       - name: Upload artifact (linux)
         uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         with:
           name: libdfint_hook.so
           path: ./target/release/libdfint_hook.so
