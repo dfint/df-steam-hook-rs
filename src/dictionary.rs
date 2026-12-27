@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::io::prelude::*;
 
 use crate::constants::PATH_DICTIONARY;
+use crate::csv;
 use crate::utils;
 
 #[static_init::dynamic]
@@ -50,21 +51,34 @@ impl Dictionary {
     Ok(())
   }
 
-  #[allow(unused_must_use)]
   fn load(path: &str) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
     let mut file = std::fs::File::open(path)?;
     let mut contents: Vec<u8> = Vec::new();
-    file.read_to_end(&mut contents);
-    let mut map = HashMap::<Vec<u8>, Vec<u8>>::new();
-    const QUOTE: &u8 = &b"\""[0];
-    for item in regex::bytes::Regex::new(r#"(?-u)"(.+)","(.+)""#)?.captures_iter(&contents) {
-      let mut k = item[1].to_vec();
-      let mut v = item[2].to_vec();
-      v.push(0);
-      k.dedup_by(|a, b| a == QUOTE && b == QUOTE);
-      v.dedup_by(|a, b| a == QUOTE && b == QUOTE);
-      map.insert(k, v);
+    file.read_to_end(&mut contents)?;
+    Ok(Self::build_map(&contents))
+  }
+
+  fn build_map(contents: &[u8]) -> HashMap<Vec<u8>, Vec<u8>> {
+    let mut map = HashMap::new();
+    for (key, mut val) in csv::parse_pairs(contents) {
+      if !key.is_empty() && !val.is_empty() {
+        val.push(0);
+        map.insert(key, val);
+      }
     }
-    Ok(map)
+    map
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Dictionary;
+
+  #[test]
+  fn build_map_skips_empty_and_null_terminates_values() {
+    let data = b"\"\",\"Empty\"\n\"Empty\",\"\"\n\"Fog\",\"Brouillard\"\r\n";
+    let map = Dictionary::build_map(data);
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.get(b"Fog".as_slice()), Some(&b"Brouillard\0".to_vec()));
   }
 }

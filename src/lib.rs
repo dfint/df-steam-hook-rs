@@ -6,6 +6,7 @@ extern crate toml;
 
 mod config;
 mod constants;
+mod csv;
 mod cxxstring;
 mod dictionary;
 mod encoding;
