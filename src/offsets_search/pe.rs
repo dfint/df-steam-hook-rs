@@ -177,7 +177,10 @@ pub fn search_patterns(bytes: &[u8], rva_base: usize) -> Result<OffsetsValues> {
 pub fn find_win64_offsets() -> Result<OffsetsValues> {
   use exe::{PtrPE, PE};
 
-  let base = *crate::utils::MODULE;
+  let base = unsafe { winapi::um::libloaderapi::GetModuleHandleW(std::ptr::null()) as usize };
+  if base == 0 {
+    return Err(anyhow!("GetModuleHandleW returned null"));
+  }
   let pe = unsafe { PtrPE::from_memory(base as *const u8)? };
   let text = pe.get_section_by_name(".text")?;
   let rva_base = text.virtual_address.0 as usize;
