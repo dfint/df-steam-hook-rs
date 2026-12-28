@@ -11,6 +11,7 @@ mod cxxstring;
 mod dictionary;
 mod encoding;
 mod hooks;
+mod offsets_search;
 mod utils;
 mod watchdog;
 

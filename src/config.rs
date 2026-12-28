@@ -44,14 +44,14 @@ pub struct Settings {
   pub watchdog: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Offsets {
   pub metadata: OffsetsMetadata,
   pub offsets: Option<OffsetsValues>,
   pub symbols: Option<SymbolsValues>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct OffsetsMetadata {
   pub name: String,
   pub version: String,
@@ -59,7 +59,7 @@ pub struct OffsetsMetadata {
 }
 
 #[allow(dead_code)]
-#[derive(Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct OffsetsValues {
   pub string_copy_n: Option<usize>,
   pub string_append_n: Option<usize>,
@@ -77,7 +77,7 @@ pub struct OffsetsValues {
 }
 
 #[allow(dead_code)]
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct SymbolsValues {
   pub addst: Option<Vec<String>>,
   pub addst_top: Option<Vec<String>>,
@@ -95,7 +95,7 @@ pub struct SymbolsValues {
 
 impl Config {
   pub fn new() -> Self {
-    let checksum = Self::checksum(PATH_EXE).unwrap_or(0);
+    let checksum = Self::checksum(PATH_EXE).ok();
     let main_config = Self::parse_toml::<MainConfig>(PATH_CONFIG).unwrap();
     let encoding = Encoding::new();
     let hook_version = match option_env!("HOOK_VERSION") {
@@ -103,24 +103,9 @@ impl Config {
       None => String::from("not-defined"),
     };
 
-    let (offset_metadata, offset, symbol) = match Self::parse_toml::<Offsets>(PATH_OFFSETS) {
-      Ok(o) if o.metadata.checksum == checksum => (o.metadata, o.offsets, o.symbols),
-      _ => {
-        utils::message_box(
-          "dfint hook error",
-          format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum).as_str(),
-          utils::MessageIconType::Error,
-        );
-        (
-          OffsetsMetadata {
-            name: String::from("not found"),
-            version: String::from("not found"),
-            checksum,
-          },
-          None,
-          None,
-        )
-      }
+    let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => (o.metadata, o.offsets, o.symbols),
+      _ => Self::fallback_offsets(checksum),
     };
 
     Self {
@@ -199,6 +184,55 @@ impl Config {
     let mut digest = [0u8; 32];
     digest.copy_from_slice(sha256.finalize().as_slice());
     Ok((digest, crc32.getsum()))
+  }
+
+  fn fallback_offsets(checksum: Option<u32>) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    let checksum_val = checksum.unwrap_or(0);
+    if let Ok((offsets, symbols)) = crate::offsets_search::find_fallback_offsets() {
+      let metadata = OffsetsMetadata {
+        name: String::from("dfint localization hook offsets (auto)"),
+        version: String::from("auto-detected"),
+        checksum: checksum_val,
+      };
+      if let Some(valid_checksum) = checksum {
+        let cached = Offsets {
+          metadata: OffsetsMetadata {
+            name: metadata.name.clone(),
+            version: metadata.version.clone(),
+            checksum: valid_checksum,
+          },
+          offsets: Some(offsets),
+          symbols,
+        };
+        if let Ok(serialized) = toml::to_string_pretty(&cached) {
+          let tmp_path = format!("{PATH_OFFSETS}.tmp");
+          if std::fs::write(&tmp_path, serialized).is_ok() {
+            if std::fs::rename(&tmp_path, PATH_OFFSETS).is_err() {
+              let _ = std::fs::remove_file(&tmp_path);
+            }
+          } else {
+            let _ = std::fs::remove_file(&tmp_path);
+          }
+        }
+        return (metadata, cached.offsets, cached.symbols);
+      }
+      return (metadata, Some(offsets), symbols);
+    }
+
+    utils::message_box(
+      "dfint hook error",
+      format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum_val).as_str(),
+      utils::MessageIconType::Error,
+    );
+    (
+      OffsetsMetadata {
+        name: String::from("not found"),
+        version: String::from("not found"),
+        checksum: checksum_val,
+      },
+      None,
+      None,
+    )
   }
 
   fn parse_toml<T: for<'de> serde::Deserialize<'de>>(path: &str) -> Result<T> {
