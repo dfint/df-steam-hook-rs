@@ -188,7 +188,14 @@ impl Config {
 
   fn fallback_offsets(checksum: u32) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
     #[cfg(target_os = "windows")]
-    if let Ok(found) = crate::offsets_search::find_win64_offsets() {
+    let detected: Option<(Option<OffsetsValues>, Option<SymbolsValues>)> =
+      crate::offsets_search::find_win64_offsets().ok().map(|o| (Some(o), None));
+
+    #[cfg(target_os = "linux")]
+    let detected: Option<(Option<OffsetsValues>, Option<SymbolsValues>)> =
+      crate::offsets_search::find_linux_symbols().ok().map(|(o, s)| (Some(o), Some(s)));
+
+    if let Some((offsets, symbols)) = detected {
       let metadata = OffsetsMetadata {
         name: String::from("dfint localization hook offsets (auto)"),
         version: String::from("auto-detected"),
@@ -200,13 +207,13 @@ impl Config {
           version: metadata.version.clone(),
           checksum,
         },
-        offsets: Some(found),
-        symbols: None,
+        offsets,
+        symbols,
       };
       if let Ok(serialized) = toml::to_string_pretty(&cached) {
         let _ = std::fs::write(PATH_OFFSETS, serialized);
       }
-      return (metadata, cached.offsets, None);
+      return (metadata, cached.offsets, cached.symbols);
     }
 
     utils::message_box(
