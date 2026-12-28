@@ -187,15 +187,7 @@ impl Config {
   }
 
   fn fallback_offsets(checksum: u32) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
-    #[cfg(target_os = "windows")]
-    let detected: Option<(Option<OffsetsValues>, Option<SymbolsValues>)> =
-      crate::offsets_search::find_win64_offsets().ok().map(|o| (Some(o), None));
-
-    #[cfg(target_os = "linux")]
-    let detected: Option<(Option<OffsetsValues>, Option<SymbolsValues>)> =
-      crate::offsets_search::find_linux_symbols().ok().map(|(o, s)| (Some(o), Some(s)));
-
-    if let Some((offsets, symbols)) = detected {
+    if let Ok((offsets, symbols)) = crate::offsets_search::find_fallback_offsets() {
       let metadata = OffsetsMetadata {
         name: String::from("dfint localization hook offsets (auto)"),
         version: String::from("auto-detected"),
@@ -207,7 +199,7 @@ impl Config {
           version: metadata.version.clone(),
           checksum,
         },
-        offsets,
+        offsets: Some(offsets),
         symbols,
       };
       if let Ok(serialized) = toml::to_string_pretty(&cached) {
