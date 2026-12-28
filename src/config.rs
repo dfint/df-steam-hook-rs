@@ -44,14 +44,14 @@ pub struct Settings {
   pub watchdog: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Offsets {
   pub metadata: OffsetsMetadata,
   pub offsets: Option<OffsetsValues>,
   pub symbols: Option<SymbolsValues>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct OffsetsMetadata {
   pub name: String,
   pub version: String,
@@ -59,7 +59,7 @@ pub struct OffsetsMetadata {
 }
 
 #[allow(dead_code)]
-#[derive(Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct OffsetsValues {
   pub string_copy_n: Option<usize>,
   pub string_append_n: Option<usize>,
@@ -77,7 +77,7 @@ pub struct OffsetsValues {
 }
 
 #[allow(dead_code)]
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct SymbolsValues {
   pub addst: Option<Vec<String>>,
   pub addst_top: Option<Vec<String>>,
@@ -105,22 +105,7 @@ impl Config {
 
     let (offset_metadata, offset, symbol) = match Self::parse_toml::<Offsets>(PATH_OFFSETS) {
       Ok(o) if o.metadata.checksum == checksum => (o.metadata, o.offsets, o.symbols),
-      _ => {
-        utils::message_box(
-          "dfint hook error",
-          format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum).as_str(),
-          utils::MessageIconType::Error,
-        );
-        (
-          OffsetsMetadata {
-            name: String::from("not found"),
-            version: String::from("not found"),
-            checksum,
-          },
-          None,
-          None,
-        )
-      }
+      _ => Self::fallback_offsets(checksum),
     };
 
     Self {
@@ -199,6 +184,45 @@ impl Config {
     let mut digest = [0u8; 32];
     digest.copy_from_slice(sha256.finalize().as_slice());
     Ok((digest, crc32.getsum()))
+  }
+
+  fn fallback_offsets(checksum: u32) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    #[cfg(target_os = "windows")]
+    if let Ok(found) = crate::offsets_search::find_win64_offsets() {
+      let metadata = OffsetsMetadata {
+        name: String::from("dfint localization hook offsets (auto)"),
+        version: String::from("auto-detected"),
+        checksum,
+      };
+      let cached = Offsets {
+        metadata: OffsetsMetadata {
+          name: metadata.name.clone(),
+          version: metadata.version.clone(),
+          checksum,
+        },
+        offsets: Some(found),
+        symbols: None,
+      };
+      if let Ok(serialized) = toml::to_string_pretty(&cached) {
+        let _ = std::fs::write(PATH_OFFSETS, serialized);
+      }
+      return (metadata, cached.offsets, None);
+    }
+
+    utils::message_box(
+      "dfint hook error",
+      format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum).as_str(),
+      utils::MessageIconType::Error,
+    );
+    (
+      OffsetsMetadata {
+        name: String::from("not found"),
+        version: String::from("not found"),
+        checksum,
+      },
+      None,
+      None,
+    )
   }
 
   fn parse_toml<T: for<'de> serde::Deserialize<'de>>(path: &str) -> Result<T> {
