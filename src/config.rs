@@ -95,7 +95,7 @@ pub struct SymbolsValues {
 
 impl Config {
   pub fn new() -> Self {
-    let checksum = Self::checksum(PATH_EXE).unwrap_or(0);
+    let checksum = Self::checksum(PATH_EXE).ok();
     let main_config = Self::parse_toml::<MainConfig>(PATH_CONFIG).unwrap();
     let encoding = Encoding::new();
     let hook_version = match option_env!("HOOK_VERSION") {
@@ -103,8 +103,8 @@ impl Config {
       None => String::from("not-defined"),
     };
 
-    let (offset_metadata, offset, symbol) = match Self::parse_toml::<Offsets>(PATH_OFFSETS) {
-      Ok(o) if o.metadata.checksum == checksum => (o.metadata, o.offsets, o.symbols),
+    let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => (o.metadata, o.offsets, o.symbols),
       _ => Self::fallback_offsets(checksum),
     };
 
@@ -186,38 +186,42 @@ impl Config {
     Ok((digest, crc32.getsum()))
   }
 
-  fn fallback_offsets(checksum: u32) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+  fn fallback_offsets(checksum: Option<u32>) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    let checksum_val = checksum.unwrap_or(0);
     if let Ok((offsets, symbols)) = crate::offsets_search::find_fallback_offsets() {
       let metadata = OffsetsMetadata {
         name: String::from("dfint localization hook offsets (auto)"),
         version: String::from("auto-detected"),
-        checksum,
+        checksum: checksum_val,
       };
-      let cached = Offsets {
-        metadata: OffsetsMetadata {
-          name: metadata.name.clone(),
-          version: metadata.version.clone(),
-          checksum,
-        },
-        offsets: Some(offsets),
-        symbols,
-      };
-      if let Ok(serialized) = toml::to_string_pretty(&cached) {
-        let _ = std::fs::write(PATH_OFFSETS, serialized);
+      if let Some(valid_checksum) = checksum {
+        let cached = Offsets {
+          metadata: OffsetsMetadata {
+            name: metadata.name.clone(),
+            version: metadata.version.clone(),
+            checksum: valid_checksum,
+          },
+          offsets: Some(offsets),
+          symbols,
+        };
+        if let Ok(serialized) = toml::to_string_pretty(&cached) {
+          let _ = std::fs::write(PATH_OFFSETS, serialized);
+        }
+        return (metadata, cached.offsets, cached.symbols);
       }
-      return (metadata, cached.offsets, cached.symbols);
+      return (metadata, Some(offsets), symbols);
     }
 
     utils::message_box(
       "dfint hook error",
-      format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum).as_str(),
+      format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum_val).as_str(),
       utils::MessageIconType::Error,
     );
     (
       OffsetsMetadata {
         name: String::from("not found"),
         version: String::from("not found"),
-        checksum,
+        checksum: checksum_val,
       },
       None,
       None,
