@@ -73,6 +73,7 @@ pub struct OffsetsValues {
   pub lower_case_string: Option<usize>,
   pub capitalize_string_words: Option<usize>,
   pub capitalize_string_first_word: Option<usize>,
+  pub separate_string: Option<usize>,
   pub utf_input: Option<usize>,
 }
 
@@ -88,6 +89,7 @@ pub struct SymbolsValues {
   pub lower_case_string: Option<Vec<String>>,
   pub capitalize_string_words: Option<Vec<String>>,
   pub capitalize_string_first_word: Option<Vec<String>>,
+  pub separate_string: Option<Vec<String>>,
   pub std_string_append: Option<Vec<String>>,
   pub std_string_assign: Option<Vec<String>>,
   pub enabler: Option<Vec<String>>,

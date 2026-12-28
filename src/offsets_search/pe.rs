@@ -15,6 +15,7 @@ pub enum PatternId {
   LowerCaseString,
   CapitalizeStringWords,
   CapitalizeStringFirstWord,
+  SeparateString,
 }
 
 struct PatternSpec {
@@ -78,6 +79,11 @@ const RAW_PATTERNS: &[(PatternId, usize, &str)] = &[
     PatternId::CapitalizeStringFirstWord,
     1,
     "48 89 5c 24 ?? 48 89 6c 24 ?? 57 48 8b 69 ?? 33 db 40 b7 ?? 44 8b d3 48 85 ed 0f 84 ?? ?? ?? ?? 48 89 74 24 ?? 44 8b cb 48 8b 71 ?? 4c 89 74 24 ?? 4c 8d 35 ?? ?? ?? ?? 0f 1f 84 00 ?? ?? ?? ?? 45 32 db 48 8b c1 48 83 fe ?? 76 ?? 48 8b 01 41 80 3c 01 ?? 75 ?? ff c3 e9 ?? ?? ?? ?? 48 8b c1 4c 8b c6 48 83 fe ?? 76 ?? 48 8b 01 41 80 3c 01 ?? 75 ?? ff cb e9 ?? ?? ?? ?? 85 db 0f 8f ?? ?? ?? ?? 40 84 ff 75 ?? 48 8b c1 48 83 fe ?? 76 ?? 48 8b 01 41 80 7c 01 ?? ?? 74 ?? 48 8b c1 48 83 fe ?? 76 ?? 48 8b 01 42 80 7c 08 ?? ?? 75 ?? 41 b3 ?? 48 8b c1 48 8b d6 48 83 fe ?? 76 ?? 48 8b 01 42 80 7c 08 ?? ?? 75 ?? 45 85 d2 7e ?? 41 83 fa ?? 7c ?? 48 8b c1 48 83 fa ?? 76 ?? 48 8b 01 42 80 7c 08 ?? ?? 74 ?? 48 8b c1 48 83 fa ?? 76 ?? 48 8b 01 42 80 7c 08 ?? ?? 74 ?? 45 84 db 0f 84 ?? ?? ?? ?? 48 8b c1 49 83 f8 ?? 76 ?? 48 8b 01 41 80 3c 01 ?? 7c ?? 48 8b c1 49 83 f8 ?? 76 ?? 48 8b 01 42 80 3c 08 ?? 7e ?? 48 8b c1 49 83 f8 ?? 76 ?? 48 8b 01 41 0f be 04 01 83 c0 ?? 83 f8 ??",
+  ),
+  (
+    PatternId::SeparateString,
+    1,
+    "48 89 5c 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 ?? 48 81 ec ?? ?? ?? ?? 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 ?? 4d 63 e0 48 8b f9 48 8b 35 ?? ?? ?? ?? 48 8b 1d ?? ?? ?? ?? 48 3b f3 74 ?? 48 8b ce e8 ?? ?? ?? ?? 48 83 c6 20 48 3b f3 75 ??",
   ),
 ];
 
@@ -167,6 +173,7 @@ pub fn search_patterns(bytes: &[u8], rva_base: usize) -> Result<OffsetsValues> {
       }
       PatternId::CapitalizeStringWords => values.capitalize_string_words = Some(found[0]),
       PatternId::CapitalizeStringFirstWord => values.capitalize_string_first_word = Some(found[0]),
+      PatternId::SeparateString => values.separate_string = Some(found[0]),
     }
   }
 
@@ -243,6 +250,7 @@ mod tests {
         PatternId::CapitalizeStringFirstWord => {
           assert_eq!(result.capitalize_string_first_word, Some(expected_rva))
         }
+        PatternId::SeparateString => assert_eq!(result.separate_string, Some(expected_rva)),
       }
     }
     assert!(result.simplify_string < result.lower_case_string);
