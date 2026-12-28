@@ -205,7 +205,14 @@ impl Config {
           symbols,
         };
         if let Ok(serialized) = toml::to_string_pretty(&cached) {
-          let _ = std::fs::write(PATH_OFFSETS, serialized);
+          let tmp_path = format!("{PATH_OFFSETS}.tmp");
+          if std::fs::write(&tmp_path, serialized).is_ok() {
+            if std::fs::rename(&tmp_path, PATH_OFFSETS).is_err() {
+              let _ = std::fs::remove_file(&tmp_path);
+            }
+          } else {
+            let _ = std::fs::remove_file(&tmp_path);
+          }
         }
         return (metadata, cached.offsets, cached.symbols);
       }

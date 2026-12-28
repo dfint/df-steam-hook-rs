@@ -250,7 +250,24 @@ mod tests {
 
   #[test]
   fn search_patterns_rejects_missing_or_duplicate_matches() {
-    let buf = vec![0x90u8; 256];
-    assert!(search_patterns(&buf, 0x1000).is_err());
+    let empty_buf = vec![0x90u8; 256];
+    assert!(search_patterns(&empty_buf, 0x1000).is_err());
+
+    let mut dup_buf = vec![0x90u8; 64];
+    for (id, expected_count, raw) in RAW_PATTERNS {
+      let pat = parse_pattern(raw).unwrap();
+      let copies = if *id == PatternId::StringCopyN {
+        2
+      } else {
+        *expected_count
+      };
+      for _ in 0..copies {
+        for (j, b) in pat.iter().enumerate() {
+          dup_buf.push(b.unwrap_or((j & 0xff) as u8));
+        }
+        dup_buf.extend_from_slice(&[0xcc, 0xcc]);
+      }
+    }
+    assert!(search_patterns(&dup_buf, 0x1000).is_err());
   }
 }
