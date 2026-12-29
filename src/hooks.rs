@@ -325,7 +325,13 @@ fn separate_string(src: *const u8, separated: *const u8, width: i32) {
         let _guard = SkipTranslationGuard::enter();
         original!(cxxstr.as_ptr(), separated, width)
       }
-      None => original!(src, separated, width),
+      None => {
+        log::debug!(
+          "separate_string miss: {:?}",
+          String::from_utf8_lossy(s.to_bytes_without_nul())
+        );
+        original!(src, separated, width)
+      }
     }
   }
 }
