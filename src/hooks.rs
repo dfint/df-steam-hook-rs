@@ -125,13 +125,6 @@ fn is_translation_skipped() -> bool {
   SKIP_TRANSLATION.with(|flag| flag.get())
 }
 
-fn log_if_target(hook_name: &str, bytes: &[u8]) {
-  let text = String::from_utf8_lossy(bytes);
-  if text.contains("chopping") || text.contains("orders") || text.contains("gathering") {
-    log::debug!("{hook_name}: {text:?}");
-  }
-}
-
 #[cfg_attr(target_os = "windows", hook(by_offset))]
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
@@ -238,7 +231,6 @@ fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
     let converted = s.to_bytes_without_nul();
-    log_if_target("addst", converted);
     match DICTIONARY.get(converted) {
       Some(translate) => {
         let (ptr, len, _) = translate.to_owned().into_raw_parts();
@@ -262,7 +254,6 @@ fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
     let converted = s.to_bytes_without_nul();
-    log_if_target("addst_top", converted);
     match DICTIONARY.get(converted) {
       Some(translate) => {
         let (ptr, len, _) = translate.to_owned().into_raw_parts();
@@ -286,7 +277,6 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
     let converted = s.to_bytes_without_nul();
-    log_if_target("addst_flag", converted);
     match DICTIONARY.get(converted) {
       Some(translate) => {
         let (ptr, len, _) = translate.to_owned().into_raw_parts();

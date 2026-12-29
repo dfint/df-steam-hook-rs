@@ -106,8 +106,15 @@ impl Config {
     };
 
     let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
-      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum && Self::has_required_offsets(&o) => {
-        (o.metadata, o.offsets, o.symbols)
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => {
+        if Self::has_required_offsets(&o) {
+          (o.metadata, o.offsets, o.symbols)
+        } else {
+          Self::unsupported_offsets(
+            valid_checksum,
+            "Offsets file is outdated or incomplete.\nDelete offsets.toml or update offsets.",
+          )
+        }
       }
       _ => Self::fallback_offsets(checksum),
     };
@@ -234,16 +241,22 @@ impl Config {
       return (metadata, Some(offsets), symbols);
     }
 
-    utils::message_box(
-      "dfint hook error",
+    Self::unsupported_offsets(
+      checksum_val,
       format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum_val).as_str(),
-      utils::MessageIconType::Error,
-    );
+    )
+  }
+
+  fn unsupported_offsets(
+    checksum: u32,
+    message: &str,
+  ) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    utils::message_box("dfint hook error", message, utils::MessageIconType::Error);
     (
       OffsetsMetadata {
         name: String::from("not found"),
         version: String::from("not found"),
-        checksum: checksum_val,
+        checksum,
       },
       None,
       None,
