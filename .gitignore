@@ -1,3 +1,5 @@
 /target
 /src/macro/target
+/crates/offsets-search/target
+/crates/offsets-search/Cargo.lock
 /.vscode/tasks.json

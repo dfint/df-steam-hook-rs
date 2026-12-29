@@ -58,41 +58,7 @@ pub struct OffsetsMetadata {
   pub checksum: u32,
 }
 
-#[allow(dead_code)]
-#[derive(Default, Deserialize, Serialize)]
-pub struct OffsetsValues {
-  pub string_copy_n: Option<usize>,
-  pub string_append_n: Option<usize>,
-  pub std_string_ctor: Option<usize>,
-  pub addst: Option<usize>,
-  pub addst_top: Option<usize>,
-  pub addst_flag: Option<usize>,
-  pub add_string: Option<usize>,
-  pub standardstringentry: Option<usize>,
-  pub simplify_string: Option<usize>,
-  pub upper_case_string: Option<usize>,
-  pub lower_case_string: Option<usize>,
-  pub capitalize_string_words: Option<usize>,
-  pub capitalize_string_first_word: Option<usize>,
-  pub utf_input: Option<usize>,
-}
-
-#[allow(dead_code)]
-#[derive(Deserialize, Serialize)]
-pub struct SymbolsValues {
-  pub addst: Option<Vec<String>>,
-  pub addst_top: Option<Vec<String>>,
-  pub addst_flag: Option<Vec<String>>,
-  pub standardstringentry: Option<Vec<String>>,
-  pub simplify_string: Option<Vec<String>>,
-  pub upper_case_string: Option<Vec<String>>,
-  pub lower_case_string: Option<Vec<String>>,
-  pub capitalize_string_words: Option<Vec<String>>,
-  pub capitalize_string_first_word: Option<Vec<String>>,
-  pub std_string_append: Option<Vec<String>>,
-  pub std_string_assign: Option<Vec<String>>,
-  pub enabler: Option<Vec<String>>,
-}
+pub use dfint_offsets_search::{OffsetsValues, SymbolsValues};
 
 impl Config {
   pub fn new() -> Self {

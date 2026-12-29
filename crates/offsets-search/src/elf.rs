@@ -1,10 +1,8 @@
 use anyhow::{anyhow, Result};
-use dlopen2::raw::Library;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use super::pattern::scan_patterns;
-use crate::config::{OffsetsValues, SymbolsValues};
+use crate::pattern::scan_patterns;
+use crate::{read_file_range, read_u16_le, read_u32_le, read_u64_le, OffsetsValues, SymbolsValues};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElfPatternId {
@@ -17,97 +15,9 @@ const ELF_RAW_PATTERNS: &[(ElfPatternId, usize, &str)] = &[(
   "f3 0f 1e fa 41 57 41 56 49 89 fe bf 20 00 00 00 41 55 41 54 55 48 89 f5 53 48 83 ec 28 64 48 8b 04 25 28 00 00 00 48 89 44 24 18 31 c0 e8 ?? ?? ?? ?? 4c 8d 68 10 48 c7 40 08 00 00 00 00 48 89 c3 4c 89 28 c6 40 10 00",
 )];
 
-fn read_u16_le(buf: &[u8], offset: usize) -> u16 {
-  u16::from_le_bytes([buf[offset], buf[offset + 1]])
-}
-
-fn read_u32_le(buf: &[u8], offset: usize) -> u32 {
-  u32::from_le_bytes([buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]])
-}
-
-fn read_u64_le(buf: &[u8], offset: usize) -> u64 {
-  u64::from_le_bytes([
-    buf[offset],
-    buf[offset + 1],
-    buf[offset + 2],
-    buf[offset + 3],
-    buf[offset + 4],
-    buf[offset + 5],
-    buf[offset + 6],
-    buf[offset + 7],
-  ])
-}
-
-fn read_elf64_text_section(path: &Path) -> Result<(usize, Vec<u8>)> {
-  let mut file = std::fs::File::open(path)?;
-  let mut ehdr = [0u8; 64];
-  file.read_exact(&mut ehdr)?;
-
-  if &ehdr[0..4] != b"\x7fELF" || ehdr[4] != 2 || ehdr[5] != 1 {
-    return Err(anyhow!("{} is not a little-endian ELF64 binary", path.display()));
-  }
-
-  let e_shoff = read_u64_le(&ehdr, 40);
-  let e_shentsize = read_u16_le(&ehdr, 58) as usize;
-  let e_shnum = read_u16_le(&ehdr, 60) as usize;
-  let e_shstrndx = read_u16_le(&ehdr, 62) as usize;
-
-  if e_shentsize < 64 || e_shnum == 0 || e_shstrndx >= e_shnum {
-    return Err(anyhow!("invalid ELF64 section table in {}", path.display()));
-  }
-
-  let sh_table_size = e_shentsize.checked_mul(e_shnum).ok_or_else(|| anyhow!("ELF64 section table size overflow"))?;
-  let mut sh_table = vec![0u8; sh_table_size];
-  file.seek(SeekFrom::Start(e_shoff))?;
-  file.read_exact(&mut sh_table)?;
-
-  let shstr_hdr = &sh_table[e_shstrndx * e_shentsize..];
-  let shstr_off = read_u64_le(shstr_hdr, 24);
-  let shstr_size = read_u64_le(shstr_hdr, 32) as usize;
-  let mut shstrtab = vec![0u8; shstr_size];
-  file.seek(SeekFrom::Start(shstr_off))?;
-  file.read_exact(&mut shstrtab)?;
-
-  for idx in 0..e_shnum {
-    let shdr = &sh_table[idx * e_shentsize..];
-    let sh_name = read_u32_le(shdr, 0) as usize;
-    if sh_name >= shstrtab.len() {
-      continue;
-    }
-    let name_end = shstrtab[sh_name..].iter().position(|&b| b == 0).map(|pos| sh_name + pos).unwrap_or(shstrtab.len());
-    if &shstrtab[sh_name..name_end] == b".text" {
-      let sh_addr = read_u64_le(shdr, 16) as usize;
-      let sh_offset = read_u64_le(shdr, 24);
-      let sh_size = read_u64_le(shdr, 32) as usize;
-      let mut text = vec![0u8; sh_size];
-      file.seek(SeekFrom::Start(sh_offset))?;
-      file.read_exact(&mut text)?;
-      return Ok((sh_addr, text));
-    }
-  }
-
-  Err(anyhow!(".text section not found in {}", path.display()))
-}
-
-fn find_linux_exe_offsets(exe_path: &Path) -> Result<usize> {
-  let (text_va, text_bytes) = read_elf64_text_section(exe_path)?;
-  let matches = scan_patterns(&text_bytes, text_va, ELF_RAW_PATTERNS)?;
-  Ok(matches[0].1[0])
-}
-
-fn verify_linux_symbol(module: &str, symbol: &str) -> Result<()> {
-  let lib = if module == "self" {
-    Library::open_self()?
-  } else {
-    Library::open(module)?
-  };
-  let _addr: *const () = unsafe { lib.symbol(symbol)? };
-  Ok(())
-}
-
-pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
+pub fn default_linux_symbols() -> SymbolsValues {
   let pair = |module: &str, symbol: &str| vec![String::from(module), String::from(symbol)];
-  let symbols = SymbolsValues {
+  SymbolsValues {
     enabler: Some(pair("self", "enabler")),
     std_string_append: Some(pair(
       "self",
@@ -153,9 +63,11 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
       "libg_src_lib.so",
       "_Z28capitalize_string_first_wordRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE",
     )),
-  };
+  }
+}
 
-  for entry in [
+pub fn symbol_entries(symbols: &SymbolsValues) -> Result<Vec<(&str, &str)>> {
+  [
     symbols.enabler.as_ref(),
     symbols.std_string_append.as_ref(),
     symbols.std_string_assign.as_ref(),
@@ -171,12 +83,109 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
   ]
   .into_iter()
   .flatten()
-  {
-    verify_linux_symbol(&entry[0], &entry[1])?;
+  .map(|entry| match entry.as_slice() {
+    [module, symbol, ..] => Ok((module.as_str(), symbol.as_str())),
+    _ => Err(anyhow!("symbol entry must contain [module, symbol]")),
+  })
+  .collect()
+}
+
+fn read_elf64_section(path: &Path, section_name: &[u8]) -> Result<(usize, Vec<u8>)> {
+  let mut file = std::fs::File::open(path)?;
+  let file_len = file.metadata()?.len();
+  let ehdr = read_file_range(&mut file, file_len, 0, 64, "ELF64 header")?;
+
+  if &ehdr[0..4] != b"\x7fELF" || ehdr[4] != 2 || ehdr[5] != 1 {
+    return Err(anyhow!("{} is not a little-endian ELF64 binary", path.display()));
   }
 
-  let add_string = find_linux_exe_offsets(Path::new("/proc/self/exe"))?;
+  let e_shoff = read_u64_le(&ehdr, 40);
+  let e_shentsize = read_u16_le(&ehdr, 58) as usize;
+  let e_shnum = read_u16_le(&ehdr, 60) as usize;
+  let e_shstrndx = read_u16_le(&ehdr, 62) as usize;
 
+  if e_shentsize < 64 || e_shnum == 0 || e_shstrndx >= e_shnum {
+    return Err(anyhow!("invalid ELF64 section table in {}", path.display()));
+  }
+
+  let sh_table_size = e_shentsize.checked_mul(e_shnum).ok_or_else(|| anyhow!("ELF64 section table size overflow"))?;
+  let sh_table = read_file_range(&mut file, file_len, e_shoff, sh_table_size, "ELF64 section table")?;
+
+  let shstr_hdr = &sh_table[e_shstrndx * e_shentsize..];
+  let shstr_off = read_u64_le(shstr_hdr, 24);
+  let shstr_size =
+    usize::try_from(read_u64_le(shstr_hdr, 32)).map_err(|_| anyhow!("ELF64 .shstrtab size overflows usize"))?;
+  let shstrtab = read_file_range(&mut file, file_len, shstr_off, shstr_size, "ELF64 .shstrtab")?;
+
+  for idx in 0..e_shnum {
+    let shdr = &sh_table[idx * e_shentsize..];
+    let sh_name = read_u32_le(shdr, 0) as usize;
+    if sh_name >= shstrtab.len() {
+      continue;
+    }
+    let name_end = shstrtab[sh_name..].iter().position(|&b| b == 0).map(|pos| sh_name + pos).unwrap_or(shstrtab.len());
+    if &shstrtab[sh_name..name_end] == section_name {
+      let sh_addr =
+        usize::try_from(read_u64_le(shdr, 16)).map_err(|_| anyhow!("ELF64 section address overflows usize"))?;
+      let sh_offset = read_u64_le(shdr, 24);
+      let sh_size =
+        usize::try_from(read_u64_le(shdr, 32)).map_err(|_| anyhow!("ELF64 section size overflows usize"))?;
+      let data = read_file_range(
+        &mut file,
+        file_len,
+        sh_offset,
+        sh_size,
+        &String::from_utf8_lossy(section_name),
+      )?;
+      return Ok((sh_addr, data));
+    }
+  }
+
+  Err(anyhow!(
+    "{} section not found in {}",
+    String::from_utf8_lossy(section_name),
+    path.display()
+  ))
+}
+
+pub fn find_linux_exe_offsets(exe_path: &Path) -> Result<usize> {
+  let (text_va, text_bytes) = read_elf64_section(exe_path, b".text")?;
+  let matches = scan_patterns(&text_bytes, text_va, ELF_RAW_PATTERNS)?;
+  Ok(matches[0].1[0])
+}
+
+pub fn verify_elf_symbol_in_file(path: &Path, symbol: &str) -> Result<()> {
+  let (_, dynsym) = read_elf64_section(path, b".dynsym")?;
+  let (_, dynstr) = read_elf64_section(path, b".dynstr")?;
+
+  for sym in dynsym.chunks_exact(24) {
+    let st_name = read_u32_le(sym, 0) as usize;
+    if st_name >= dynstr.len() {
+      continue;
+    }
+    let end = dynstr[st_name..].iter().position(|&b| b == 0).map(|pos| st_name + pos).unwrap_or(dynstr.len());
+    if &dynstr[st_name..end] == symbol.as_bytes() {
+      return Ok(());
+    }
+  }
+
+  Err(anyhow!("symbol '{}' not found in {}", symbol, path.display()))
+}
+
+pub fn find_linux_offsets_from_file(exe_path: &Path) -> Result<(OffsetsValues, SymbolsValues)> {
+  let symbols = default_linux_symbols();
+  let exe_dir = exe_path.parent().ok_or_else(|| anyhow!("{} has no parent directory", exe_path.display()))?;
+
+  for (module, symbol) in symbol_entries(&symbols)? {
+    let target = if module == "self" {
+      exe_path.to_path_buf()
+    } else {
+      exe_dir.join(module)
+    };
+    verify_elf_symbol_in_file(&target, symbol)?;
+  }
+
+  let add_string = find_linux_exe_offsets(exe_path)?;
   let offsets = OffsetsValues {
     utf_input: Some(0x38d),
     add_string: Some(add_string),
@@ -189,7 +198,7 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::offsets_search::pattern::parse_pattern;
+  use crate::pattern::parse_pattern;
   use std::sync::atomic::{AtomicU64, Ordering};
 
   static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -202,11 +211,11 @@ mod tests {
 
     let mut buf = vec![0u8; shoff as usize + 3 * 64];
     buf[0..4].copy_from_slice(b"\x7fELF");
-    buf[4] = 2; // ELFCLASS64
-    buf[5] = 1; // ELFDATA2LSB
-    buf[6] = 1; // EV_CURRENT
-    buf[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
-    buf[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    buf[4] = 2;
+    buf[5] = 1;
+    buf[6] = 1;
+    buf[16..18].copy_from_slice(&2u16.to_le_bytes());
+    buf[18..20].copy_from_slice(&62u16.to_le_bytes());
     buf[40..48].copy_from_slice(&shoff.to_le_bytes());
     buf[58..60].copy_from_slice(&64u16.to_le_bytes());
     buf[60..62].copy_from_slice(&3u16.to_le_bytes());
@@ -215,18 +224,16 @@ mod tests {
     buf[text_off as usize..shstr_off as usize].copy_from_slice(text_bytes);
     buf[shstr_off as usize..shoff as usize].copy_from_slice(shstrtab);
 
-    // Section 1: .text
     let s1 = shoff as usize + 64;
-    buf[s1..s1 + 4].copy_from_slice(&1u32.to_le_bytes()); // sh_name = ".text"
-    buf[s1 + 4..s1 + 8].copy_from_slice(&1u32.to_le_bytes()); // SHT_PROGBITS
+    buf[s1..s1 + 4].copy_from_slice(&1u32.to_le_bytes());
+    buf[s1 + 4..s1 + 8].copy_from_slice(&1u32.to_le_bytes());
     buf[s1 + 16..s1 + 24].copy_from_slice(&text_va.to_le_bytes());
     buf[s1 + 24..s1 + 32].copy_from_slice(&text_off.to_le_bytes());
     buf[s1 + 32..s1 + 40].copy_from_slice(&(text_bytes.len() as u64).to_le_bytes());
 
-    // Section 2: .shstrtab
     let s2 = shoff as usize + 128;
-    buf[s2..s2 + 4].copy_from_slice(&7u32.to_le_bytes()); // sh_name = ".shstrtab"
-    buf[s2 + 4..s2 + 8].copy_from_slice(&3u32.to_le_bytes()); // SHT_STRTAB
+    buf[s2..s2 + 4].copy_from_slice(&7u32.to_le_bytes());
+    buf[s2 + 4..s2 + 8].copy_from_slice(&3u32.to_le_bytes());
     buf[s2 + 24..s2 + 32].copy_from_slice(&shstr_off.to_le_bytes());
     buf[s2 + 32..s2 + 40].copy_from_slice(&(shstrtab.len() as u64).to_le_bytes());
 

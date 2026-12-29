@@ -1,7 +1,8 @@
 use anyhow::{anyhow, Result};
+use std::path::Path;
 
-use super::pattern::scan_patterns;
-use crate::config::OffsetsValues;
+use crate::pattern::scan_patterns;
+use crate::{read_file_range, read_u16_le, read_u32_le, OffsetsValues};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatternId {
@@ -109,30 +110,67 @@ pub fn search_patterns(bytes: &[u8], rva_base: usize) -> Result<OffsetsValues> {
   Ok(values)
 }
 
-#[cfg(target_os = "windows")]
-pub fn find_win64_offsets() -> Result<OffsetsValues> {
-  use exe::{PtrPE, PE};
-
-  let base = unsafe { winapi::um::libloaderapi::GetModuleHandleW(std::ptr::null()) as usize };
-  if base == 0 {
-    return Err(anyhow!("GetModuleHandleW returned null"));
+fn read_pe64_text_section(path: &Path) -> Result<(usize, Vec<u8>)> {
+  let mut file = std::fs::File::open(path)?;
+  let file_len = file.metadata()?.len();
+  let dos = read_file_range(&mut file, file_len, 0, 64, "DOS header")?;
+  if &dos[0..2] != b"MZ" {
+    return Err(anyhow!("{} is not a PE executable", path.display()));
   }
-  let pe = unsafe { PtrPE::from_memory(base as *const u8)? };
-  let text = pe.get_section_by_name(".text")?;
-  let rva_base = text.virtual_address.0 as usize;
-  let size = if text.virtual_size != 0 {
-    text.virtual_size as usize
-  } else {
-    text.size_of_raw_data as usize
-  };
-  let bytes = unsafe { std::slice::from_raw_parts((base + rva_base) as *const u8, size) };
-  search_patterns(bytes, rva_base)
+
+  let e_lfanew = read_u32_le(&dos, 0x3C) as u64;
+  let pe_hdr = read_file_range(&mut file, file_len, e_lfanew, 26, "PE header")?;
+  if &pe_hdr[0..4] != b"PE\0\0" || read_u16_le(&pe_hdr, 24) != 0x20b {
+    return Err(anyhow!("{} is not a PE32+ executable", path.display()));
+  }
+
+  let num_sections = read_u16_le(&pe_hdr, 6) as usize;
+  let opt_size = read_u16_le(&pe_hdr, 20) as u64;
+  let section_table_off = e_lfanew
+    .checked_add(24)
+    .and_then(|v| v.checked_add(opt_size))
+    .ok_or_else(|| anyhow!("PE section table offset overflow"))?;
+  let section_table_size = num_sections.checked_mul(40).ok_or_else(|| anyhow!("PE section table size overflow"))?;
+  let sections = read_file_range(
+    &mut file,
+    file_len,
+    section_table_off,
+    section_table_size,
+    "PE section table",
+  )?;
+
+  for chunk in sections.chunks_exact(40) {
+    let name_end = chunk[0..8].iter().position(|&b| b == 0).unwrap_or(8);
+    if &chunk[0..name_end] == b".text" {
+      let virtual_size = read_u32_le(chunk, 8) as usize;
+      let virtual_address = read_u32_le(chunk, 12) as usize;
+      let size_of_raw = read_u32_le(chunk, 16) as usize;
+      let ptr_to_raw = read_u32_le(chunk, 20) as u64;
+      let read_len = if virtual_size != 0 && virtual_size <= size_of_raw {
+        virtual_size
+      } else {
+        size_of_raw
+      };
+      let text = read_file_range(&mut file, file_len, ptr_to_raw, read_len, ".text section")?;
+      return Ok((virtual_address, text));
+    }
+  }
+
+  Err(anyhow!(".text section not found in {}", path.display()))
+}
+
+pub fn find_win64_offsets_from_file(path: &Path) -> Result<OffsetsValues> {
+  let (rva_base, bytes) = read_pe64_text_section(path)?;
+  search_patterns(&bytes, rva_base)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::offsets_search::pattern::parse_pattern;
+  use crate::pattern::parse_pattern;
+  use std::sync::atomic::{AtomicU64, Ordering};
+
+  static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
   #[test]
   fn parse_pattern_handles_wildcards() {
@@ -207,5 +245,41 @@ mod tests {
       }
     }
     assert!(search_patterns(&dup_buf, 0x1000).is_err());
+  }
+
+  #[test]
+  fn reads_pe64_text_section_from_disk() {
+    let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("dfint_pe_test_{}_{}.exe", std::process::id(), id));
+
+    let e_lfanew = 0x80u32;
+    let opt_size = 0xF0u16;
+    let sec_off = e_lfanew as usize + 24 + opt_size as usize;
+    let raw_off = 0x200u32;
+    let text_bytes = b"\x90\x90\xc3\x90";
+
+    let mut buf = vec![0u8; raw_off as usize + text_bytes.len()];
+    buf[0..2].copy_from_slice(b"MZ");
+    buf[0x3C..0x40].copy_from_slice(&e_lfanew.to_le_bytes());
+
+    let pe = e_lfanew as usize;
+    buf[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    buf[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
+    buf[pe + 20..pe + 22].copy_from_slice(&opt_size.to_le_bytes());
+    buf[pe + 24..pe + 26].copy_from_slice(&0x20bu16.to_le_bytes());
+
+    buf[sec_off..sec_off + 5].copy_from_slice(b".text");
+    buf[sec_off + 8..sec_off + 12].copy_from_slice(&(text_bytes.len() as u32).to_le_bytes());
+    buf[sec_off + 12..sec_off + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+    buf[sec_off + 16..sec_off + 20].copy_from_slice(&(text_bytes.len() as u32).to_le_bytes());
+    buf[sec_off + 20..sec_off + 24].copy_from_slice(&raw_off.to_le_bytes());
+
+    buf[raw_off as usize..].copy_from_slice(text_bytes);
+    std::fs::write(&path, buf).unwrap();
+
+    let (rva, data) = read_pe64_text_section(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(rva, 0x1000);
+    assert_eq!(data, text_bytes);
   }
 }

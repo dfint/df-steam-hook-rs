@@ -9,6 +9,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
+dfint-offsets-search = { path = "crates/offsets-search" }
 macro = { path = "src/macro" }
 retour = { version = "0.3.1", features = ["static-detour"] }
 log = "0.4.30"
