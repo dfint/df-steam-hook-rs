@@ -125,6 +125,13 @@ fn is_translation_skipped() -> bool {
   SKIP_TRANSLATION.with(|flag| flag.get())
 }
 
+fn log_if_target(hook_name: &str, bytes: &[u8]) {
+  let text = String::from_utf8_lossy(bytes);
+  if text.contains("chopping") || text.contains("orders") || text.contains("gathering") {
+    log::debug!("{hook_name}: {text:?}");
+  }
+}
+
 #[cfg_attr(target_os = "windows", hook(by_offset))]
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
@@ -230,21 +237,20 @@ fn std_string_assign(dst: *const u8, src: *const u8) -> *const u8 {
 fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
+    let converted = s.to_bytes_without_nul();
+    log_if_target("addst", converted);
+    match DICTIONARY.get(converted) {
+      Some(translate) => {
+        let (ptr, len, _) = translate.to_owned().into_raw_parts();
+        let mut cxxstr = CxxString::new(ptr, len - 1);
+        #[cfg(target_os = "linux")]
+        {
+          if cxxstr.len < 16 {
+            cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
           }
-          original!(gps, cxxstr.as_ptr(), justify, space)
         }
-        _ => original!(gps, src, justify, space),
-      },
+        original!(gps, cxxstr.as_ptr(), justify, space)
+      }
       _ => original!(gps, src, justify, space),
     }
   }
@@ -255,21 +261,20 @@ fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
 fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
+    let converted = s.to_bytes_without_nul();
+    log_if_target("addst_top", converted);
+    match DICTIONARY.get(converted) {
+      Some(translate) => {
+        let (ptr, len, _) = translate.to_owned().into_raw_parts();
+        let mut cxxstr = CxxString::new(ptr, len - 1);
+        #[cfg(target_os = "linux")]
+        {
+          if cxxstr.len < 16 {
+            cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
           }
-          original!(gps, cxxstr.as_ptr(), justify, space)
         }
-        _ => original!(gps, src, justify, space),
-      },
+        original!(gps, cxxstr.as_ptr(), justify, space)
+      }
       _ => original!(gps, src, justify, space),
     }
   }
@@ -280,21 +285,20 @@ fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
 fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
   unsafe {
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
+    let converted = s.to_bytes_without_nul();
+    log_if_target("addst_flag", converted);
+    match DICTIONARY.get(converted) {
+      Some(translate) => {
+        let (ptr, len, _) = translate.to_owned().into_raw_parts();
+        let mut cxxstr = CxxString::new(ptr, len - 1);
+        #[cfg(target_os = "linux")]
+        {
+          if cxxstr.len < 16 {
+            cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
           }
-          original!(gps, cxxstr.as_ptr(), a3, a4, flag)
         }
-        _ => original!(gps, src, a3, a4, flag),
-      },
+        original!(gps, cxxstr.as_ptr(), a3, a4, flag)
+      }
       _ => original!(gps, src, a3, a4, flag),
     }
   }
@@ -307,6 +311,10 @@ fn separate_string(src: *const u8, separated: *const u8, width: i32) {
     let s = CxxString::from_ptr(src);
     match DICTIONARY.get(s.to_bytes_without_nul()) {
       Some(translate) => {
+        log::debug!(
+          "separate_string hit: {:?}",
+          String::from_utf8_lossy(s.to_bytes_without_nul())
+        );
         let str_len = translate.len() - 1;
         let mut sso_buf = [0u8; 16];
         let ptr = if str_len < 16 {
