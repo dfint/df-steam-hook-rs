@@ -69,6 +69,7 @@ pub struct OffsetsValues {
   pub addst_flag: Option<usize>,
   pub add_paragraph: Option<usize>,
   pub word_wrap: Option<usize>,
+  pub add_string: Option<usize>,
   pub standardstringentry: Option<usize>,
   pub simplify_string: Option<usize>,
   pub upper_case_string: Option<usize>,
@@ -207,6 +208,7 @@ impl Config {
           o.addst_top,
           o.add_paragraph,
           o.word_wrap,
+          o.add_string,
           o.standardstringentry,
           o.simplify_string,
           o.upper_case_string,
@@ -220,7 +222,10 @@ impl Config {
     }
     #[cfg(target_os = "linux")]
     {
-      let has_offsets = offsets.offsets.as_ref().is_some_and(|o| o.utf_input.is_some() && o.word_wrap.is_some());
+      let has_offsets = offsets
+        .offsets
+        .as_ref()
+        .is_some_and(|o| o.utf_input.is_some() && o.word_wrap.is_some() && o.add_string.is_some());
       let has_symbols = offsets.symbols.as_ref().is_some_and(|s| {
         [
           s.enabler.as_ref(),
@@ -507,6 +512,7 @@ mod required_offsets_tests {
     offsets.offsets = Some(OffsetsValues {
       utf_input: Some(0x38d),
       word_wrap: Some(0x1d31270),
+      add_string: Some(0x6a2cc0),
       ..Default::default()
     });
     offsets.symbols = Some(SymbolsValues {
@@ -536,6 +542,11 @@ mod required_offsets_tests {
     assert!(!Config::has_required_offsets(&offsets));
     offsets.offsets.as_mut().unwrap().word_wrap = Some(0x1d31270);
 
+    // Missing add_string
+    offsets.offsets.as_mut().unwrap().add_string = None;
+    assert!(!Config::has_required_offsets(&offsets));
+    offsets.offsets.as_mut().unwrap().add_string = Some(0x6a2cc0);
+
     // Missing symbol
     let orig_addst = offsets.symbols.as_mut().unwrap().addst.take();
     assert!(!Config::has_required_offsets(&offsets));
@@ -561,6 +572,7 @@ mod required_offsets_tests {
       addst_flag: None,
       add_paragraph: Some(12),
       word_wrap: Some(13),
+      add_string: Some(14),
       standardstringentry: Some(6),
       simplify_string: Some(7),
       upper_case_string: Some(8),

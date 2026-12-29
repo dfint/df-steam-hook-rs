@@ -9,13 +9,21 @@ use crate::config::{OffsetsValues, SymbolsValues};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElfPatternId {
   WordWrap,
+  AddString,
 }
 
-const ELF_RAW_PATTERNS: &[(ElfPatternId, usize, &str)] = &[(
-  ElfPatternId::WordWrap,
-  1,
-  "f3 0f 1e fa 41 57 41 56 41 55 41 54 55 48 89 fd 53 48 81 ec 68 0d 00 00 48 8b 56 08 64 48 8b 04 25 28 00 00 00",
-)];
+const ELF_RAW_PATTERNS: &[(ElfPatternId, usize, &str)] = &[
+  (
+    ElfPatternId::WordWrap,
+    1,
+    "f3 0f 1e fa 41 57 41 56 41 55 41 54 55 48 89 fd 53 48 81 ec 68 0d 00 00 48 8b 56 08 64 48 8b 04 25 28 00 00 00",
+  ),
+  (
+    ElfPatternId::AddString,
+    1,
+    "f3 0f 1e fa 41 57 41 56 49 89 fe bf 20 00 00 00 41 55 41 54 55 48 89 f5 53 48 83 ec 28 64 48 8b 04 25 28 00 00 00 48 89 44 24 18 31 c0 e8 ?? ?? ?? ?? 4c 8d 68 10 48 c7 40 08 00 00 00 00 48 89 c3 4c 89 28 c6 40 10 00",
+  ),
+];
 
 fn read_u16_le(buf: &[u8], offset: usize) -> u16 {
   u16::from_le_bytes([buf[offset], buf[offset + 1]])
@@ -89,10 +97,21 @@ fn read_elf64_text_section(path: &Path) -> Result<(usize, Vec<u8>)> {
   Err(anyhow!(".text section not found in {}", path.display()))
 }
 
-fn find_linux_exe_offsets(exe_path: &Path) -> Result<usize> {
+fn find_linux_exe_offsets(exe_path: &Path) -> Result<(usize, usize)> {
   let (text_va, text_bytes) = read_elf64_text_section(exe_path)?;
   let matches = scan_patterns(&text_bytes, text_va, ELF_RAW_PATTERNS)?;
-  Ok(matches[0].1[0])
+  let mut word_wrap = None;
+  let mut add_string = None;
+  for (id, found) in matches {
+    match id {
+      ElfPatternId::WordWrap => word_wrap = Some(found[0]),
+      ElfPatternId::AddString => add_string = Some(found[0]),
+    }
+  }
+  Ok((
+    word_wrap.ok_or_else(|| anyhow!("missing word_wrap match"))?,
+    add_string.ok_or_else(|| anyhow!("missing add_string match"))?,
+  ))
 }
 
 fn verify_linux_symbol(module: &str, symbol: &str) -> Result<()> {
@@ -180,11 +199,12 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
     verify_linux_symbol(&entry[0], &entry[1])?;
   }
 
-  let word_wrap = find_linux_exe_offsets(Path::new("/proc/self/exe"))?;
+  let (word_wrap, add_string) = find_linux_exe_offsets(Path::new("/proc/self/exe"))?;
 
   let offsets = OffsetsValues {
     utf_input: Some(0x38d),
     word_wrap: Some(word_wrap),
+    add_string: Some(add_string),
     ..Default::default()
   };
 
@@ -239,20 +259,24 @@ mod tests {
   }
 
   #[test]
-  fn finds_word_wrap_in_elf64_text_section() {
+  fn finds_elf_patterns_in_elf64_text_section() {
     let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("dfint_elf_test_{}_{}.bin", std::process::id(), id));
 
-    let pat = parse_pattern(ELF_RAW_PATTERNS[0].2).unwrap();
     let mut text = vec![0x90u8; 32];
-    for b in pat {
-      text.push(b.unwrap_or(0));
+    let mut expected = Vec::new();
+    for (id, _, raw) in ELF_RAW_PATTERNS {
+      expected.push((*id, 0x401000 + text.len()));
+      for b in parse_pattern(raw).unwrap() {
+        text.push(b.unwrap_or(0));
+      }
+      text.extend_from_slice(&[0xc3, 0x90]);
     }
-    text.extend_from_slice(&[0xc3, 0x90]);
 
     write_minimal_elf64(&path, 0x401000, &text);
-    let found = find_linux_exe_offsets(&path).unwrap();
+    let (word_wrap, add_string) = find_linux_exe_offsets(&path).unwrap();
     let _ = std::fs::remove_file(&path);
-    assert_eq!(found, 0x401020);
+    assert_eq!(word_wrap, expected[0].1);
+    assert_eq!(add_string, expected[1].1);
   }
 }

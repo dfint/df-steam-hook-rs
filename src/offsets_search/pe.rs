@@ -13,6 +13,7 @@ pub enum PatternId {
   AddstFlag,
   AddParagraph,
   WordWrap,
+  AddString,
   StandardStringEntry,
   UpperCaseString,
   LowerCaseString,
@@ -62,6 +63,11 @@ const RAW_PATTERNS: &[(PatternId, usize, &str)] = &[
     "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 ?? ?? ff ff 48 81 ec ?? ?? 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 ?? ?? 00 00 4c 8b e1 48 89 4c 24 58 48 83 7a 10 00",
   ),
   (
+    PatternId::AddString,
+    1,
+    "48 89 5c 24 10 48 89 74 24 18 57 48 83 ec 20 48 8b f1 48 8b da b9 20 00 00 00 e8 ?? ?? ?? ?? 48 89 44 24 30 0f 57 c0 48 8b f8 0f 11 00 48 c7 40 10 00 00 00 00 48 c7 40 18 0f 00 00 00 c6 00 00",
+  ),
+  (
     PatternId::StandardStringEntry,
     1,
     "40 53 56 57 41 56 48 83 ec ?? 80 3d ?? ?? ?? ?? ?? 49 8b d9 41 8b f0 48 63 fa 4c 8b f1 75 ?? ff 15 ?? ?? ?? ?? c6 05 ?? ?? ?? ?? ?? 4c 8b 13 4d 8b da 49 8b 42 ?? 44 0f b6 48 ?? 45 84 c9 75 ?? 48 8b c8 81 79 ?? ?? ?? ?? ?? 7d ?? 48 8b 49 ?? eb ??",
@@ -102,6 +108,7 @@ pub fn search_patterns(bytes: &[u8], rva_base: usize) -> Result<OffsetsValues> {
       PatternId::AddstFlag => values.addst_flag = Some(found[0]),
       PatternId::AddParagraph => values.add_paragraph = Some(found[0]),
       PatternId::WordWrap => values.word_wrap = Some(found[0]),
+      PatternId::AddString => values.add_string = Some(found[0]),
       PatternId::StandardStringEntry => values.standardstringentry = Some(found[0]),
       PatternId::UpperCaseString => values.upper_case_string = Some(found[0]),
       PatternId::LowerCaseString => {
@@ -180,6 +187,7 @@ mod tests {
         PatternId::AddstFlag => assert_eq!(result.addst_flag, Some(expected_rva)),
         PatternId::AddParagraph => assert_eq!(result.add_paragraph, Some(expected_rva)),
         PatternId::WordWrap => assert_eq!(result.word_wrap, Some(expected_rva)),
+        PatternId::AddString => assert_eq!(result.add_string, Some(expected_rva)),
         PatternId::StandardStringEntry => assert_eq!(result.standardstringentry, Some(expected_rva)),
         PatternId::UpperCaseString => assert_eq!(result.upper_case_string, Some(expected_rva)),
         PatternId::LowerCaseString => {

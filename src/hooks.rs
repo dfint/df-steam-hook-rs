@@ -80,6 +80,7 @@ pub unsafe fn attach_all() -> Result<()> {
     attach_addst_flag()?;
     attach_add_paragraph()?;
     attach_word_wrap()?;
+    attach_add_string()?;
   }
   if CONFIG.settings.enable_search && CONFIG.encoding.parsed {
     attach_standardstringentry()?;
@@ -103,6 +104,7 @@ pub unsafe fn enable_translation() -> Result<()> {
   enable_addst_flag()?;
   enable_add_paragraph()?;
   enable_word_wrap()?;
+  enable_add_string()?;
   Ok(())
 }
 
@@ -133,6 +135,7 @@ pub unsafe fn disable_translation() -> Result<()> {
   disable_addst_flag()?;
   disable_add_paragraph()?;
   disable_word_wrap()?;
+  disable_add_string()?;
   Ok(())
 }
 
@@ -341,6 +344,13 @@ fn add_paragraph(text_box: usize, src: *const u8, para_width: i32) {
 fn word_wrap(text_box: usize, src: *const u8) {
   unsafe {
     with_translated_cxxstring("word_wrap", src, |translated| original!(text_box, translated));
+  }
+}
+
+#[hook(by_offset)]
+fn add_string(vec: usize, src: *const u8) {
+  unsafe {
+    with_translated_cxxstring("add_string", src, |translated| original!(vec, translated));
   }
 }
 
