@@ -106,7 +106,9 @@ impl Config {
     };
 
     let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
-      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => (o.metadata, o.offsets, o.symbols),
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum && Self::has_required_offsets(&o) => {
+        (o.metadata, o.offsets, o.symbols)
+      }
       _ => Self::fallback_offsets(checksum),
     };
 
@@ -186,6 +188,17 @@ impl Config {
     let mut digest = [0u8; 32];
     digest.copy_from_slice(sha256.finalize().as_slice());
     Ok((digest, crc32.getsum()))
+  }
+
+  fn has_required_offsets(offsets: &Offsets) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+      offsets.offsets.as_ref().and_then(|o| o.separate_string).is_some()
+    }
+    #[cfg(target_os = "linux")]
+    {
+      offsets.symbols.as_ref().and_then(|s| s.separate_string.as_ref()).is_some()
+    }
   }
 
   fn fallback_offsets(checksum: Option<u32>) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
