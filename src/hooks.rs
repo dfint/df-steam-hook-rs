@@ -20,17 +20,6 @@ static ENABLER: usize = unsafe {
   }
 };
 
-fn has_separate_string() -> bool {
-  #[cfg(target_os = "windows")]
-  {
-    CONFIG.offset.as_ref().and_then(|o| o.separate_string).is_some()
-  }
-  #[cfg(target_os = "linux")]
-  {
-    CONFIG.symbol.as_ref().and_then(|s| s.separate_string.as_ref()).is_some()
-  }
-}
-
 pub unsafe fn attach_all() -> Result<()> {
   if CONFIG.settings.enable_translation {
     attach_string_copy_n()?;
@@ -41,9 +30,7 @@ pub unsafe fn attach_all() -> Result<()> {
     attach_addst()?;
     attach_addst_top()?;
     attach_addst_flag()?;
-    if has_separate_string() {
-      attach_separate_string()?;
-    }
+    attach_separate_string()?;
   }
   if CONFIG.settings.enable_search && CONFIG.encoding.parsed {
     attach_standardstringentry()?;
@@ -65,9 +52,7 @@ pub unsafe fn enable_translation() -> Result<()> {
   enable_addst()?;
   enable_addst_top()?;
   enable_addst_flag()?;
-  if has_separate_string() {
-    enable_separate_string()?;
-  }
+  enable_separate_string()?;
   Ok(())
 }
 
@@ -96,9 +81,7 @@ pub unsafe fn disable_translation() -> Result<()> {
   disable_addst()?;
   disable_addst_top()?;
   disable_addst_flag()?;
-  if has_separate_string() {
-    disable_separate_string()?;
-  }
+  disable_separate_string()?;
   Ok(())
 }
 
@@ -283,22 +266,26 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
 fn separate_string(src: *const u8, separated: *const u8, width: i32) {
   unsafe {
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
+    match DICTIONARY.get(s.to_bytes_without_nul()) {
+      Some(translate) => {
+        let str_len = translate.len() - 1;
+        let mut sso_buf = [0u8; 16];
+        let ptr = if str_len < 16 {
+          sso_buf[..str_len].copy_from_slice(&translate[..str_len]);
+          sso_buf.as_mut_ptr()
+        } else {
+          translate.as_ptr() as *mut u8
+        };
+        let mut cxxstr = CxxString::new(ptr, str_len);
+        #[cfg(target_os = "linux")]
+        {
+          if cxxstr.len < 16 {
+            cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
           }
-          original!(cxxstr.as_ptr(), separated, width)
         }
-        _ => original!(src, separated, width),
-      },
-      _ => original!(src, separated, width),
+        original!(cxxstr.as_ptr(), separated, width)
+      }
+      None => original!(src, separated, width),
     }
   }
 }
