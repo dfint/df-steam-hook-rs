@@ -30,6 +30,7 @@ pub unsafe fn attach_all() -> Result<()> {
     attach_addst()?;
     attach_addst_top()?;
     attach_addst_flag()?;
+    attach_add_string()?;
   }
   if CONFIG.settings.enable_search && CONFIG.encoding.parsed {
     attach_standardstringentry()?;
@@ -51,6 +52,7 @@ pub unsafe fn enable_translation() -> Result<()> {
   enable_addst()?;
   enable_addst_top()?;
   enable_addst_flag()?;
+  enable_add_string()?;
   Ok(())
 }
 
@@ -79,6 +81,7 @@ pub unsafe fn disable_translation() -> Result<()> {
   disable_addst()?;
   disable_addst_top()?;
   disable_addst_flag()?;
+  disable_add_string()?;
   Ok(())
 }
 
@@ -255,6 +258,13 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
       },
       _ => original!(gps, src, a3, a4, flag),
     }
+  }
+}
+
+#[hook(by_offset)]
+fn add_string(vec: usize, src: *const u8) {
+  unsafe {
+    original!(vec, src);
   }
 }
 

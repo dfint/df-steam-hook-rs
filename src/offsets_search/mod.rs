@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod elf;
+mod pattern;
 #[cfg(any(target_os = "windows", test))]
 mod pe;
 
