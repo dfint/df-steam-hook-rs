@@ -104,7 +104,13 @@ impl Config {
     };
 
     let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
-      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => (o.metadata, o.offsets, o.symbols),
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => {
+        if Self::has_required_offsets(&o) {
+          (o.metadata, o.offsets, o.symbols)
+        } else {
+          Self::unsupported_offsets(valid_checksum, "Offsets file is outdated or incomplete.")
+        }
+      }
       _ => Self::fallback_offsets(checksum),
     };
 
@@ -186,6 +192,52 @@ impl Config {
     Ok((digest, crc32.getsum()))
   }
 
+  fn has_required_offsets(offsets: &Offsets) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+      offsets.offsets.as_ref().is_some_and(|o| {
+        [
+          o.string_copy_n,
+          o.string_append_n,
+          o.std_string_ctor,
+          o.addst,
+          o.addst_top,
+          o.standardstringentry,
+          o.simplify_string,
+          o.upper_case_string,
+          o.lower_case_string,
+          o.capitalize_string_words,
+          o.capitalize_string_first_word,
+        ]
+        .into_iter()
+        .all(|v| v.is_some())
+      })
+    }
+    #[cfg(target_os = "linux")]
+    {
+      let has_utf_input = offsets.offsets.as_ref().and_then(|o| o.utf_input).is_some();
+      let has_symbols = offsets.symbols.as_ref().is_some_and(|s| {
+        [
+          s.enabler.as_ref(),
+          s.std_string_append.as_ref(),
+          s.std_string_assign.as_ref(),
+          s.addst.as_ref(),
+          s.addst_top.as_ref(),
+          s.addst_flag.as_ref(),
+          s.standardstringentry.as_ref(),
+          s.simplify_string.as_ref(),
+          s.upper_case_string.as_ref(),
+          s.lower_case_string.as_ref(),
+          s.capitalize_string_words.as_ref(),
+          s.capitalize_string_first_word.as_ref(),
+        ]
+        .into_iter()
+        .all(|entry| entry.is_some_and(|v| v.len() >= 2 && !v[0].is_empty() && !v[1].is_empty()))
+      });
+      has_utf_input && has_symbols
+    }
+  }
+
   fn fallback_offsets(checksum: Option<u32>) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
     let checksum_val = checksum.unwrap_or(0);
     if let Ok((offsets, symbols)) = crate::offsets_search::find_fallback_offsets() {
@@ -219,16 +271,22 @@ impl Config {
       return (metadata, Some(offsets), symbols);
     }
 
-    utils::message_box(
-      "dfint hook error",
+    Self::unsupported_offsets(
+      checksum_val,
       format!("This DF version is not supported.\nDF checksum: 0x{:x}", checksum_val).as_str(),
-      utils::MessageIconType::Error,
-    );
+    )
+  }
+
+  fn unsupported_offsets(
+    checksum: u32,
+    message: &str,
+  ) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    utils::message_box("dfint hook error", message, utils::MessageIconType::Error);
     (
       OffsetsMetadata {
         name: String::from("not found"),
         version: String::from("not found"),
-        checksum: checksum_val,
+        checksum,
       },
       None,
       None,
@@ -416,5 +474,89 @@ mod tests {
       Config::resolve_linux_checksum(&exe, &bak, &patch_id).unwrap(),
       crc32_of(&exe)
     );
+  }
+}
+
+#[cfg(test)]
+mod required_offsets_tests {
+  use super::*;
+
+  fn empty_offsets() -> Offsets {
+    Offsets {
+      metadata: OffsetsMetadata {
+        name: String::from("test"),
+        version: String::from("0.53.18"),
+        checksum: 0x1234,
+      },
+      offsets: None,
+      symbols: None,
+    }
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn linux_requires_utf_input_and_all_symbols() {
+    let pair = || Some(vec![String::from("libg_src_lib.so"), String::from("sym")]);
+    let mut offsets = empty_offsets();
+    offsets.offsets = Some(OffsetsValues {
+      utf_input: Some(0x38d),
+      ..Default::default()
+    });
+    offsets.symbols = Some(SymbolsValues {
+      addst: pair(),
+      addst_top: pair(),
+      addst_flag: pair(),
+      standardstringentry: pair(),
+      simplify_string: pair(),
+      upper_case_string: pair(),
+      lower_case_string: pair(),
+      capitalize_string_words: pair(),
+      capitalize_string_first_word: pair(),
+      std_string_append: pair(),
+      std_string_assign: pair(),
+      enabler: pair(),
+    });
+    assert!(Config::has_required_offsets(&offsets));
+
+    // Missing utf_input
+    offsets.offsets.as_mut().unwrap().utf_input = None;
+    assert!(!Config::has_required_offsets(&offsets));
+    offsets.offsets.as_mut().unwrap().utf_input = Some(0x38d);
+
+    // Missing symbol
+    let orig_addst = offsets.symbols.as_mut().unwrap().addst.take();
+    assert!(!Config::has_required_offsets(&offsets));
+
+    // Malformed symbol entry (< 2 elements)
+    offsets.symbols.as_mut().unwrap().addst = Some(vec![String::from("libg_src_lib.so")]);
+    assert!(!Config::has_required_offsets(&offsets));
+
+    offsets.symbols.as_mut().unwrap().addst = orig_addst;
+    assert!(Config::has_required_offsets(&offsets));
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn windows_requires_all_hook_offsets() {
+    let mut offsets = empty_offsets();
+    offsets.offsets = Some(OffsetsValues {
+      string_copy_n: Some(1),
+      string_append_n: Some(2),
+      std_string_ctor: Some(3),
+      addst: Some(4),
+      addst_top: Some(5),
+      addst_flag: None,
+      standardstringentry: Some(6),
+      simplify_string: Some(7),
+      upper_case_string: Some(8),
+      lower_case_string: Some(9),
+      capitalize_string_words: Some(10),
+      capitalize_string_first_word: Some(11),
+      utf_input: None,
+    });
+    assert!(Config::has_required_offsets(&offsets));
+
+    offsets.offsets.as_mut().unwrap().addst = None;
+    assert!(!Config::has_required_offsets(&offsets));
   }
 }
