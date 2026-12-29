@@ -350,7 +350,7 @@ fn word_wrap(text_box: usize, src: *const u8) {
 #[hook(by_offset)]
 fn add_string(vec: usize, src: *const u8) {
   unsafe {
-    with_translated_cxxstring("add_string", src, |translated| original!(vec, translated));
+    original!(vec, src);
   }
 }
 
