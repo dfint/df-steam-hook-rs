@@ -1,5 +1,6 @@
 use anyhow::Result;
 use retour::static_detour;
+use std::cell::Cell;
 use std::ffi::c_char;
 
 use crate::config::CONFIG;
@@ -101,10 +102,36 @@ pub unsafe fn disable_all() -> Result<()> {
   Ok(())
 }
 
+thread_local! {
+  static SKIP_TRANSLATION: Cell<bool> = const { Cell::new(false) };
+}
+
+struct SkipTranslationGuard(bool);
+
+impl SkipTranslationGuard {
+  fn enter() -> Self {
+    let prev = SKIP_TRANSLATION.with(|flag| flag.replace(true));
+    Self(prev)
+  }
+}
+
+impl Drop for SkipTranslationGuard {
+  fn drop(&mut self) {
+    SKIP_TRANSLATION.with(|flag| flag.set(self.0));
+  }
+}
+
+fn is_translation_skipped() -> bool {
+  SKIP_TRANSLATION.with(|flag| flag.get())
+}
+
 #[cfg_attr(target_os = "windows", hook(by_offset))]
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
   unsafe {
+    if is_translation_skipped() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -122,6 +149,9 @@ fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_append_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
   unsafe {
+    if is_translation_skipped() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -139,6 +169,9 @@ fn string_append_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn std_string_ctor(dst: *const u8, src: *const u8, size: usize) -> *const u8 {
   unsafe {
+    if is_translation_skipped() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -156,6 +189,9 @@ fn std_string_ctor(dst: *const u8, src: *const u8, size: usize) -> *const u8 {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn std_string_append(dst: *const u8, src: *const u8) -> *const u8 {
   unsafe {
+    if is_translation_skipped() {
+      return original!(dst, src);
+    }
     match std::ffi::CStr::from_ptr(src as *const c_char).to_bytes() {
       (value) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -173,6 +209,9 @@ fn std_string_append(dst: *const u8, src: *const u8) -> *const u8 {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn std_string_assign(dst: *const u8, src: *const u8) -> *const u8 {
   unsafe {
+    if is_translation_skipped() {
+      return original!(dst, src);
+    }
     match std::ffi::CStr::from_ptr(src as *const c_char).to_bytes() {
       (value) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -283,6 +322,7 @@ fn separate_string(src: *const u8, separated: *const u8, width: i32) {
             cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
           }
         }
+        let _guard = SkipTranslationGuard::enter();
         original!(cxxstr.as_ptr(), separated, width)
       }
       None => original!(src, separated, width),
