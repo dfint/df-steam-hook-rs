@@ -67,6 +67,8 @@ pub struct OffsetsValues {
   pub addst: Option<usize>,
   pub addst_top: Option<usize>,
   pub addst_flag: Option<usize>,
+  pub add_paragraph: Option<usize>,
+  pub word_wrap: Option<usize>,
   pub standardstringentry: Option<usize>,
   pub simplify_string: Option<usize>,
   pub upper_case_string: Option<usize>,
@@ -82,6 +84,7 @@ pub struct SymbolsValues {
   pub addst: Option<Vec<String>>,
   pub addst_top: Option<Vec<String>>,
   pub addst_flag: Option<Vec<String>>,
+  pub add_paragraph: Option<Vec<String>>,
   pub standardstringentry: Option<Vec<String>>,
   pub simplify_string: Option<Vec<String>>,
   pub upper_case_string: Option<Vec<String>>,
@@ -202,6 +205,8 @@ impl Config {
           o.std_string_ctor,
           o.addst,
           o.addst_top,
+          o.add_paragraph,
+          o.word_wrap,
           o.standardstringentry,
           o.simplify_string,
           o.upper_case_string,
@@ -215,7 +220,7 @@ impl Config {
     }
     #[cfg(target_os = "linux")]
     {
-      let has_utf_input = offsets.offsets.as_ref().and_then(|o| o.utf_input).is_some();
+      let has_offsets = offsets.offsets.as_ref().is_some_and(|o| o.utf_input.is_some() && o.word_wrap.is_some());
       let has_symbols = offsets.symbols.as_ref().is_some_and(|s| {
         [
           s.enabler.as_ref(),
@@ -224,6 +229,7 @@ impl Config {
           s.addst.as_ref(),
           s.addst_top.as_ref(),
           s.addst_flag.as_ref(),
+          s.add_paragraph.as_ref(),
           s.standardstringentry.as_ref(),
           s.simplify_string.as_ref(),
           s.upper_case_string.as_ref(),
@@ -234,7 +240,7 @@ impl Config {
         .into_iter()
         .all(|entry| entry.is_some_and(|v| v.len() >= 2 && !v[0].is_empty() && !v[1].is_empty()))
       });
-      has_utf_input && has_symbols
+      has_offsets && has_symbols
     }
   }
 
@@ -500,12 +506,14 @@ mod required_offsets_tests {
     let mut offsets = empty_offsets();
     offsets.offsets = Some(OffsetsValues {
       utf_input: Some(0x38d),
+      word_wrap: Some(0x1d31270),
       ..Default::default()
     });
     offsets.symbols = Some(SymbolsValues {
       addst: pair(),
       addst_top: pair(),
       addst_flag: pair(),
+      add_paragraph: pair(),
       standardstringentry: pair(),
       simplify_string: pair(),
       upper_case_string: pair(),
@@ -522,6 +530,11 @@ mod required_offsets_tests {
     offsets.offsets.as_mut().unwrap().utf_input = None;
     assert!(!Config::has_required_offsets(&offsets));
     offsets.offsets.as_mut().unwrap().utf_input = Some(0x38d);
+
+    // Missing word_wrap
+    offsets.offsets.as_mut().unwrap().word_wrap = None;
+    assert!(!Config::has_required_offsets(&offsets));
+    offsets.offsets.as_mut().unwrap().word_wrap = Some(0x1d31270);
 
     // Missing symbol
     let orig_addst = offsets.symbols.as_mut().unwrap().addst.take();
@@ -546,6 +559,8 @@ mod required_offsets_tests {
       addst: Some(4),
       addst_top: Some(5),
       addst_flag: None,
+      add_paragraph: Some(12),
+      word_wrap: Some(13),
       standardstringentry: Some(6),
       simplify_string: Some(7),
       upper_case_string: Some(8),

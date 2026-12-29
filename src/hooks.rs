@@ -1,5 +1,6 @@
 use anyhow::Result;
 use retour::static_detour;
+use std::cell::Cell;
 use std::ffi::c_char;
 
 use crate::config::CONFIG;
@@ -8,6 +9,50 @@ use crate::dictionary::DICTIONARY;
 use crate::utils;
 
 use r#macro::hook;
+
+thread_local! {
+  static SKIP_NESTED_TRANSLATION: Cell<bool> = const { Cell::new(false) };
+}
+
+struct NestedTranslationGuard(bool);
+
+impl NestedTranslationGuard {
+  fn enter() -> Self {
+    let prev = SKIP_NESTED_TRANSLATION.with(|flag| flag.replace(true));
+    Self(prev)
+  }
+}
+
+impl Drop for NestedTranslationGuard {
+  fn drop(&mut self) {
+    SKIP_NESTED_TRANSLATION.with(|flag| flag.set(self.0));
+  }
+}
+
+fn should_skip_nested_translation() -> bool {
+  SKIP_NESTED_TRANSLATION.with(Cell::get)
+}
+
+unsafe fn with_translated_cxxstring(src: *const u8, f: impl FnOnce(*const u8)) {
+  let s = CxxString::from_ptr(src);
+  if let Some(translate) = DICTIONARY.get(s.to_bytes_without_nul()) {
+    let _guard = NestedTranslationGuard::enter();
+    let mut buf = Vec::with_capacity(translate.len().max(16));
+    buf.extend_from_slice(translate);
+    buf.resize(buf.len().max(16), 0);
+    let len = translate.len().saturating_sub(1);
+    let mut cxxstr = CxxString::new(buf.as_mut_ptr(), len);
+    #[cfg(target_os = "linux")]
+    {
+      if cxxstr.len < 16 {
+        cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
+      }
+    }
+    f(cxxstr.as_ptr());
+  } else {
+    f(src);
+  }
+}
 
 #[cfg(target_os = "linux")]
 #[static_init::dynamic]
@@ -30,6 +75,8 @@ pub unsafe fn attach_all() -> Result<()> {
     attach_addst()?;
     attach_addst_top()?;
     attach_addst_flag()?;
+    attach_add_paragraph()?;
+    attach_word_wrap()?;
   }
   if CONFIG.settings.enable_search && CONFIG.encoding.parsed {
     attach_standardstringentry()?;
@@ -51,6 +98,8 @@ pub unsafe fn enable_translation() -> Result<()> {
   enable_addst()?;
   enable_addst_top()?;
   enable_addst_flag()?;
+  enable_add_paragraph()?;
+  enable_word_wrap()?;
   Ok(())
 }
 
@@ -79,6 +128,8 @@ pub unsafe fn disable_translation() -> Result<()> {
   disable_addst()?;
   disable_addst_top()?;
   disable_addst_flag()?;
+  disable_add_paragraph()?;
+  disable_word_wrap()?;
   Ok(())
 }
 
@@ -102,6 +153,9 @@ pub unsafe fn disable_all() -> Result<()> {
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
   unsafe {
+    if should_skip_nested_translation() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -119,6 +173,9 @@ fn string_copy_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn string_append_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char {
   unsafe {
+    if should_skip_nested_translation() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -136,6 +193,9 @@ fn string_append_n(dst: *mut c_char, src: *const u8, size: usize) -> *mut c_char
 #[cfg_attr(target_os = "linux", hook(bypass))]
 fn std_string_ctor(dst: *const u8, src: *const u8, size: usize) -> *const u8 {
   unsafe {
+    if should_skip_nested_translation() {
+      return original!(dst, src, size);
+    }
     match (std::slice::from_raw_parts(src, size), size > 1) {
       (value, true) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -153,6 +213,9 @@ fn std_string_ctor(dst: *const u8, src: *const u8, size: usize) -> *const u8 {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn std_string_append(dst: *const u8, src: *const u8) -> *const u8 {
   unsafe {
+    if should_skip_nested_translation() {
+      return original!(dst, src);
+    }
     match std::ffi::CStr::from_ptr(src as *const c_char).to_bytes() {
       (value) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -170,6 +233,9 @@ fn std_string_append(dst: *const u8, src: *const u8) -> *const u8 {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn std_string_assign(dst: *const u8, src: *const u8) -> *const u8 {
   unsafe {
+    if should_skip_nested_translation() {
+      return original!(dst, src);
+    }
     match std::ffi::CStr::from_ptr(src as *const c_char).to_bytes() {
       (value) => match DICTIONARY.get(value) {
         Some(translate) => {
@@ -255,6 +321,21 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
       },
       _ => original!(gps, src, a3, a4, flag),
     }
+  }
+}
+
+#[cfg_attr(target_os = "windows", hook(by_offset))]
+#[cfg_attr(target_os = "linux", hook(by_symbol))]
+fn add_paragraph(text_box: usize, src: *const u8, para_width: i32) {
+  unsafe {
+    with_translated_cxxstring(src, |translated| original!(text_box, translated, para_width));
+  }
+}
+
+#[hook(by_offset)]
+fn word_wrap(text_box: usize, src: *const u8) {
+  unsafe {
+    with_translated_cxxstring(src, |translated| original!(text_box, translated));
   }
 }
 
