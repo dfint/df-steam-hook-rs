@@ -33,9 +33,11 @@ fn should_skip_nested_translation() -> bool {
   SKIP_NESTED_TRANSLATION.with(Cell::get)
 }
 
-unsafe fn with_translated_cxxstring(src: *const u8, f: impl FnOnce(*const u8)) {
+unsafe fn with_translated_cxxstring(hook_name: &str, src: *const u8, f: impl FnOnce(*const u8)) {
   let s = CxxString::from_ptr(src);
-  if let Some(translate) = DICTIONARY.get(s.to_bytes_without_nul()) {
+  let raw = s.to_bytes_without_nul();
+  if let Some(translate) = DICTIONARY.get(raw) {
+    log::info!("{hook_name} hit: {:?}", String::from_utf8_lossy(raw));
     let _guard = NestedTranslationGuard::enter();
     let mut buf = Vec::with_capacity(translate.len().max(16));
     buf.extend_from_slice(translate);
@@ -50,6 +52,7 @@ unsafe fn with_translated_cxxstring(src: *const u8, f: impl FnOnce(*const u8)) {
     }
     f(cxxstr.as_ptr());
   } else {
+    log::info!("{hook_name} miss: {:?}", String::from_utf8_lossy(raw));
     f(src);
   }
 }
@@ -328,14 +331,16 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn add_paragraph(text_box: usize, src: *const u8, para_width: i32) {
   unsafe {
-    with_translated_cxxstring(src, |translated| original!(text_box, translated, para_width));
+    with_translated_cxxstring("add_paragraph", src, |translated| {
+      original!(text_box, translated, para_width)
+    });
   }
 }
 
 #[hook(by_offset)]
 fn word_wrap(text_box: usize, src: *const u8) {
   unsafe {
-    with_translated_cxxstring(src, |translated| original!(text_box, translated));
+    with_translated_cxxstring("word_wrap", src, |translated| original!(text_box, translated));
   }
 }
 
