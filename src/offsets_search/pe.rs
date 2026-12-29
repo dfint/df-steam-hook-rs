@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 
-use super::pattern::{parse_pattern, scan_patterns};
+use super::pattern::scan_patterns;
 use crate::config::OffsetsValues;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +139,7 @@ pub fn find_win64_offsets() -> Result<OffsetsValues> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::offsets_search::pattern::parse_pattern;
 
   #[test]
   fn parse_pattern_handles_wildcards() {
