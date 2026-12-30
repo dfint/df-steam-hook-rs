@@ -4,6 +4,7 @@ use std::io::prelude::*;
 
 use crate::constants::PATH_DICTIONARY;
 use crate::csv;
+#[cfg(not(test))]
 use crate::utils;
 
 #[static_init::dynamic]
@@ -22,6 +23,7 @@ impl Dictionary {
         Ok(value) => value,
         Err(_) => {
           log::error!("unable to load dictionary {path}");
+          #[cfg(not(test))]
           utils::message_box(
             "dfint hook error",
             format!("Unable to load dictionary {path}").as_str(),

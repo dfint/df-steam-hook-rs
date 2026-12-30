@@ -37,6 +37,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: rustfmt
 
       - uses: Swatinem/rust-cache@v2
 
@@ -45,6 +47,12 @@ jobs:
         run: |
           sudo apt install libxi-dev
           sudo apt install libxtst-dev
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Test
+        run: cargo test
 
       - name: Build
         shell: bash

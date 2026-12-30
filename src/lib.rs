@@ -10,17 +10,26 @@ mod csv;
 mod cxxstring;
 mod dictionary;
 mod encoding;
+#[cfg(not(test))]
 mod hooks;
 mod offsets_search;
+mod postprocess;
+#[cfg(not(test))]
 mod utils;
+#[cfg(not(test))]
 mod watchdog;
 
-use log::{debug, error, info};
+#[cfg(not(test))]
+use log::{error, info};
 
+#[cfg(not(test))]
 use crate::config::CONFIG;
+#[cfg(not(test))]
 use crate::constants::PATH_DICTIONARY;
+#[cfg(not(test))]
 use crate::dictionary::DICTIONARY;
 
+#[cfg(not(test))]
 #[static_init::constructor]
 #[no_mangle]
 extern "C" fn attach() {
@@ -44,7 +53,7 @@ extern "C" fn attach() {
   info!("dictionary \"{}\", items {}", PATH_DICTIONARY, DICTIONARY.size());
   if CONFIG.offset_metadata.name != "not found" {
     match unsafe { hooks::attach_all() } {
-      Ok(_) => debug!("hooks attached"),
+      Ok(_) => info!("hooks attached"),
       Err(err) => {
         error!("unable to attach hooks, {:?}", err);
         utils::message_box(
@@ -61,13 +70,14 @@ extern "C" fn attach() {
   }
 }
 
+#[cfg(not(test))]
 #[static_init::destructor]
 #[no_mangle]
 extern "C" fn detach() {
   unsafe {
     watchdog::uninstall();
     let _ = hooks::disable_all();
-    debug!("hooks detached");
+    info!("hooks detached");
   }
 }
 

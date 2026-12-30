@@ -4,10 +4,11 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 use crate::constants::{PATH_EXE_BACKUP, PATH_EXE_PATCH_ID};
+#[cfg(not(test))]
+use crate::utils;
 use crate::{
   constants::{PATH_CONFIG, PATH_EXE, PATH_OFFSETS},
   encoding::Encoding,
-  utils,
 };
 
 #[static_init::dynamic]
@@ -24,18 +25,18 @@ pub struct Config {
   pub encoding: Encoding,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct MainConfig {
   pub metadata: ConfigMetadata,
   pub settings: Settings,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct ConfigMetadata {
   pub name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Settings {
   pub log_level: usize,
   pub log_file: String,
@@ -97,7 +98,10 @@ pub struct SymbolsValues {
 impl Config {
   pub fn new() -> Self {
     let checksum = Self::checksum(PATH_EXE).ok();
+    #[cfg(not(test))]
     let main_config = Self::parse_toml::<MainConfig>(PATH_CONFIG).unwrap();
+    #[cfg(test)]
+    let main_config = Self::parse_toml::<MainConfig>(PATH_CONFIG).unwrap_or_default();
     let encoding = Encoding::new();
     let hook_version = match option_env!("HOOK_VERSION") {
       Some(version) => String::from(version),
@@ -283,6 +287,7 @@ impl Config {
     checksum: u32,
     message: &str,
   ) -> (OffsetsMetadata, Option<OffsetsValues>, Option<SymbolsValues>) {
+    #[cfg(not(test))]
     utils::message_box("dfint hook error", message, utils::MessageIconType::Error);
     (
       OffsetsMetadata {
