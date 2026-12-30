@@ -20,7 +20,7 @@ mod utils;
 mod watchdog;
 
 #[cfg(not(test))]
-use log::{debug, error, info};
+use log::{error, info};
 
 #[cfg(not(test))]
 use crate::config::CONFIG;
@@ -53,7 +53,7 @@ extern "C" fn attach() {
   info!("dictionary \"{}\", items {}", PATH_DICTIONARY, DICTIONARY.size());
   if CONFIG.offset_metadata.name != "not found" {
     match unsafe { hooks::attach_all() } {
-      Ok(_) => debug!("hooks attached"),
+      Ok(_) => info!("hooks attached"),
       Err(err) => {
         error!("unable to attach hooks, {:?}", err);
         utils::message_box(
@@ -77,7 +77,7 @@ extern "C" fn detach() {
   unsafe {
     watchdog::uninstall();
     let _ = hooks::disable_all();
-    debug!("hooks detached");
+    info!("hooks detached");
   }
 }
 
