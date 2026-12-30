@@ -216,8 +216,8 @@ impl Drop for PostprocessGuard {
 
 unsafe fn with_cxxstring<R>(mut bytes_with_nul: Vec<u8>, f: impl FnOnce(*const u8) -> R) -> R {
   let len = bytes_with_nul.len().saturating_sub(1);
-  if bytes_with_nul.capacity() < 16 {
-    bytes_with_nul.reserve(16 - bytes_with_nul.len());
+  if bytes_with_nul.len() < 16 {
+    bytes_with_nul.resize(16, 0);
   }
   let ptr = bytes_with_nul.as_mut_ptr();
   let mut cxxstr = CxxString::new(ptr, len);

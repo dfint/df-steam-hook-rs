@@ -192,26 +192,23 @@ mod tests {
   use super::*;
 
   fn make_test_encoding() -> Encoding {
-    let mut enc = Encoding::default();
-    enc.parsed = true;
-    // 'В' (0xD0 0x92), 'е' (0xD0 0xB5), 'д' (0xD0 0xB4), 'р' (0xD1 0x80), 'о' (0xD0 0xBE), 'ё' (0xD1 0x91), 'а' (0xD0 0xB0)
-    let pairs: &[(&str, u8)] = &[
-      ("В", 194),
-      ("е", 229),
-      ("д", 228),
-      ("р", 240),
-      ("о", 238),
-      ("ё", 184),
-      ("а", 224),
-    ];
-    for &(ch, byte) in pairs {
-      let mut buf = [0u8; 4];
-      let s = ch.chars().next().unwrap().encode_utf8(&mut buf);
-      assert_eq!(s.len(), 2);
-      let key = u32::from_le_bytes(buf);
-      enc.utf.insert(key, byte);
-    }
-    enc
+    // Packed little-endian UTF-8 bytes as stored in real encoding.toml [maps.utf]
+    let toml = r#"
+      [maps.capitalize]
+      [maps.lowercast]
+      [maps.simplify]
+      [maps.uppercase]
+      [maps.lowercase]
+      [maps.utf]
+      "37584" = 194 # В (0xD0 0x92 -> 0x92D0 = 37584)
+      "46544" = 229 # е
+      "46288" = 228 # д
+      "32977" = 240 # р
+      "48848" = 238 # о
+      "37329" = 184 # ё
+      "45264" = 224 # а
+    "#;
+    Encoding::parse_str(toml).unwrap()
   }
 
   #[test]

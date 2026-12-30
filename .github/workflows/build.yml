@@ -46,6 +46,12 @@ jobs:
           sudo apt install libxi-dev
           sudo apt install libxtst-dev
 
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Test
+        run: cargo test
+
       - name: Build
         shell: bash
         run: HOOK_VERSION=${{ github.sha }} cargo build --release

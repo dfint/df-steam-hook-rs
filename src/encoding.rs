@@ -24,6 +24,10 @@ impl Encoding {
 
   fn parse_encodings(path: &Path) -> Result<Encoding> {
     let content = std::fs::read_to_string(path)?;
+    Self::parse_str(&content)
+  }
+
+  pub(crate) fn parse_str(content: &str) -> Result<Encoding> {
     let data = content.parse::<Table>()?;
 
     let capitalize_table = data["maps"]["capitalize"].as_table().ok_or(anyhow!("parsing err"))?;
