@@ -5,6 +5,7 @@ use std::ffi::c_char;
 use crate::config::CONFIG;
 use crate::cxxstring::CxxString;
 use crate::dictionary::DICTIONARY;
+use crate::postprocess::POSTPROCESSOR;
 use crate::utils;
 
 use r#macro::hook;
@@ -186,27 +187,76 @@ fn std_string_assign(dst: *const u8, src: *const u8) -> *const u8 {
   }
 }
 
+use std::cell::Cell;
+
+thread_local! {
+  static IN_POSTPROCESS: Cell<bool> = const { Cell::new(false) };
+}
+
+struct PostprocessGuard;
+
+impl PostprocessGuard {
+  fn enter() -> Option<Self> {
+    IN_POSTPROCESS.with(|flag| {
+      if flag.get() {
+        None
+      } else {
+        flag.set(true);
+        Some(Self)
+      }
+    })
+  }
+}
+
+impl Drop for PostprocessGuard {
+  fn drop(&mut self) {
+    IN_POSTPROCESS.with(|flag| flag.set(false));
+  }
+}
+
+unsafe fn make_cxxstring(mut bytes_with_nul: Vec<u8>) -> CxxString {
+  let len = bytes_with_nul.len().saturating_sub(1);
+  if bytes_with_nul.capacity() < 16 {
+    bytes_with_nul.reserve(16 - bytes_with_nul.len());
+  }
+  let (ptr, _, _) = bytes_with_nul.into_raw_parts();
+  let mut cxxstr = CxxString::new(ptr, len);
+  #[cfg(target_os = "linux")]
+  {
+    if cxxstr.len < 16 {
+      cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
+    }
+  }
+  cxxstr
+}
+
+fn translate_and_postprocess(bytes: &[u8]) -> Option<Vec<u8>> {
+  let translated = DICTIONARY.get(bytes);
+  let post_input = match translated {
+    Some(t) => &t[..t.len().saturating_sub(1)],
+    None => bytes,
+  };
+  POSTPROCESSOR.process_bytes(post_input).or_else(|| translated.cloned())
+}
+
+fn should_postprocess_add_string(bytes: &[u8]) -> bool {
+  bytes.len() >= 4 && bytes[..bytes.len().min(16)].contains(&b' ')
+}
+
 #[cfg_attr(target_os = "windows", hook(by_offset))]
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
+    let Some(_guard) = PostprocessGuard::enter() else {
+      return original!(gps, src, justify, space);
+    };
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
-          }
-          original!(gps, cxxstr.as_ptr(), justify, space)
-        }
-        _ => original!(gps, src, justify, space),
-      },
-      _ => original!(gps, src, justify, space),
+    match translate_and_postprocess(s.to_bytes_without_nul()) {
+      Some(out) => {
+        let mut cxxstr = make_cxxstring(out);
+        original!(gps, cxxstr.as_ptr(), justify, space)
+      }
+      None => original!(gps, src, justify, space),
     }
   }
 }
@@ -215,23 +265,16 @@ fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
   unsafe {
+    let Some(_guard) = PostprocessGuard::enter() else {
+      return original!(gps, src, justify, space);
+    };
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
-          }
-          original!(gps, cxxstr.as_ptr(), justify, space)
-        }
-        _ => original!(gps, src, justify, space),
-      },
-      _ => original!(gps, src, justify, space),
+    match translate_and_postprocess(s.to_bytes_without_nul()) {
+      Some(out) => {
+        let mut cxxstr = make_cxxstring(out);
+        original!(gps, cxxstr.as_ptr(), justify, space)
+      }
+      None => original!(gps, src, justify, space),
     }
   }
 }
@@ -240,23 +283,16 @@ fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
 #[cfg_attr(target_os = "linux", hook(by_symbol))]
 fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
   unsafe {
+    let Some(_guard) = PostprocessGuard::enter() else {
+      return original!(gps, src, a3, a4, flag);
+    };
     let s = CxxString::from_ptr(src);
-    match s.to_bytes_without_nul() {
-      converted => match DICTIONARY.get(converted) {
-        Some(translate) => {
-          let (ptr, len, _) = translate.to_owned().into_raw_parts();
-          let mut cxxstr = CxxString::new(ptr, len - 1);
-          #[cfg(target_os = "linux")]
-          {
-            if cxxstr.len < 16 {
-              cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
-            }
-          }
-          original!(gps, cxxstr.as_ptr(), a3, a4, flag)
-        }
-        _ => original!(gps, src, a3, a4, flag),
-      },
-      _ => original!(gps, src, a3, a4, flag),
+    match translate_and_postprocess(s.to_bytes_without_nul()) {
+      Some(out) => {
+        let mut cxxstr = make_cxxstring(out);
+        original!(gps, cxxstr.as_ptr(), a3, a4, flag)
+      }
+      None => original!(gps, src, a3, a4, flag),
     }
   }
 }
@@ -264,6 +300,17 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
 #[hook(by_offset)]
 fn add_string(vec: usize, src: *const u8) {
   unsafe {
+    let Some(_guard) = PostprocessGuard::enter() else {
+      return original!(vec, src);
+    };
+    let s = CxxString::from_ptr(src);
+    let bytes = s.to_bytes_without_nul();
+    if should_postprocess_add_string(bytes) {
+      if let Some(out) = POSTPROCESSOR.process_bytes(bytes) {
+        let mut cxxstr = make_cxxstring(out);
+        return original!(vec, cxxstr.as_ptr());
+      }
+    }
     original!(vec, src);
   }
 }

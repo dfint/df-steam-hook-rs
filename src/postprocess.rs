@@ -1,0 +1,258 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use anyhow::{anyhow, Result};
+use mlua::{Function, Lua, RegistryKey, Table};
+
+use crate::config::CONFIG;
+use crate::constants::PATH_POSTPROCESS;
+use crate::encoding::Encoding;
+
+const MAX_CACHE_ENTRIES: usize = 16_384;
+const PUA_BASE: u32 = 0xE000;
+
+#[static_init::dynamic]
+pub static POSTPROCESSOR: Postprocessor = Postprocessor::new(PATH_POSTPROCESS, &CONFIG.encoding);
+
+struct EncodingCodec {
+  byte_to_char: [char; 256],
+  char_to_byte: HashMap<char, u8>,
+}
+
+impl EncodingCodec {
+  fn from_encoding(encoding: &Encoding) -> Self {
+    let mut byte_to_char = core::array::from_fn(|i| {
+      if i < 0x80 {
+        i as u8 as char
+      } else {
+        char::from_u32(PUA_BASE + i as u32).unwrap_or('\u{FFFD}')
+      }
+    });
+    let mut char_to_byte = HashMap::new();
+
+    for (&utf_le, &df_byte) in &encoding.utf {
+      if let Some(ch) = utf_key_to_char(utf_le) {
+        if df_byte >= 0x80 {
+          byte_to_char[df_byte as usize] = ch;
+        }
+        char_to_byte.insert(ch, df_byte);
+      }
+    }
+
+    Self {
+      byte_to_char,
+      char_to_byte,
+    }
+  }
+
+  fn decode(&self, bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+      out.push(self.byte_to_char[b as usize]);
+    }
+    out
+  }
+
+  fn encode(&self, text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+      if ch.is_ascii() {
+        out.push(ch as u8);
+      } else if let Some(&b) = self.char_to_byte.get(&ch) {
+        out.push(b);
+      } else {
+        let cp = ch as u32;
+        if (PUA_BASE + 0x80..=PUA_BASE + 0xFF).contains(&cp) {
+          out.push((cp - PUA_BASE) as u8);
+        } else {
+          return None;
+        }
+      }
+    }
+    Some(out)
+  }
+}
+
+fn utf_key_to_char(key: u32) -> Option<char> {
+  let bytes = key.to_le_bytes();
+  let len = bytes.iter().rposition(|&b| b != 0).map_or(1, |i| i + 1);
+  let s = std::str::from_utf8(&bytes[..len]).ok()?;
+  let mut chars = s.chars();
+  let ch = chars.next()?;
+  if chars.next().is_some() {
+    return None;
+  }
+  Some(ch)
+}
+
+struct PostprocessorInner {
+  lua: Lua,
+  func_key: RegistryKey,
+  codec: EncodingCodec,
+  cache: HashMap<Vec<u8>, Option<Vec<u8>>>,
+}
+
+pub struct Postprocessor {
+  inner: Option<Mutex<PostprocessorInner>>,
+}
+
+impl Postprocessor {
+  pub fn new(path: &str, encoding: &Encoding) -> Self {
+    if !encoding.parsed {
+      log::info!("encoding not parsed, Lua postprocessing disabled");
+      return Self { inner: None };
+    }
+    if !Path::new(path).exists() {
+      log::info!("postprocess script not found at {path}, Lua postprocessing disabled");
+      return Self { inner: None };
+    }
+    match Self::load(path, encoding) {
+      Ok(inner) => {
+        log::info!("loaded Lua postprocess script from {path}");
+        Self {
+          inner: Some(Mutex::new(inner)),
+        }
+      }
+      Err(err) => {
+        log::error!("unable to load Lua postprocess script {path}: {err}");
+        Self { inner: None }
+      }
+    }
+  }
+
+  fn load(path: &str, encoding: &Encoding) -> Result<PostprocessorInner> {
+    let script = std::fs::read_to_string(path)?;
+    Self::from_script(&script, path, encoding)
+  }
+
+  fn from_script(script: &str, name: &str, encoding: &Encoding) -> Result<PostprocessorInner> {
+    let lua = Lua::new();
+    let module: Table = lua.load(script).set_name(name).eval()?;
+    let func: Function = module.get("postprocess").map_err(|e| anyhow!("missing postprocess(text) function: {e}"))?;
+    let func_key = lua.create_registry_value(func)?;
+    Ok(PostprocessorInner {
+      lua,
+      func_key,
+      codec: EncodingCodec::from_encoding(encoding),
+      cache: HashMap::new(),
+    })
+  }
+
+  /// Runs `postprocess(text)` on DF-encoded bytes without trailing NUL.
+  /// Returns `Some(bytes_with_nul)` only when the string was modified.
+  pub fn process_bytes(&self, input: &[u8]) -> Option<Vec<u8>> {
+    if input.is_empty() {
+      return None;
+    }
+    let mutex = self.inner.as_ref()?;
+    let mut inner = mutex.lock().ok()?;
+
+    if let Some(cached) = inner.cache.get(input) {
+      return cached.clone();
+    }
+
+    let result = Self::eval_uncached(&inner, input);
+    if inner.cache.len() >= MAX_CACHE_ENTRIES {
+      inner.cache.clear();
+    }
+    inner.cache.insert(input.to_vec(), result.clone());
+    result
+  }
+
+  fn eval_uncached(inner: &PostprocessorInner, input: &[u8]) -> Option<Vec<u8>> {
+    let utf8_in = inner.codec.decode(input);
+    let func: Function = inner.lua.registry_value(&inner.func_key).ok()?;
+    let utf8_out: String = match func.call(utf8_in.as_str()) {
+      Ok(s) => s,
+      Err(err) => {
+        log::error!("Lua postprocess error: {err}");
+        return None;
+      }
+    };
+
+    if utf8_out == utf8_in {
+      return None;
+    }
+
+    let mut df_out = match inner.codec.encode(&utf8_out) {
+      Some(bytes) => bytes,
+      None => {
+        log::warn!("Lua postprocess produced unencodable characters, keeping original");
+        return None;
+      }
+    };
+    df_out.push(0);
+    Some(df_out)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn make_test_encoding() -> Encoding {
+    let mut enc = Encoding::default();
+    enc.parsed = true;
+    // 'В' (0xD0 0x92), 'е' (0xD0 0xB5), 'д' (0xD0 0xB4), 'р' (0xD1 0x80), 'о' (0xD0 0xBE), 'ё' (0xD1 0x91), 'а' (0xD0 0xB0)
+    let pairs: &[(&str, u8)] = &[
+      ("В", 194),
+      ("е", 229),
+      ("д", 228),
+      ("р", 240),
+      ("о", 238),
+      ("ё", 184),
+      ("а", 224),
+    ];
+    for &(ch, byte) in pairs {
+      let mut buf = [0u8; 4];
+      let s = ch.chars().next().unwrap().encode_utf8(&mut buf);
+      assert_eq!(s.len(), 2);
+      let key = u32::from_le_bytes(buf);
+      enc.utf.insert(key, byte);
+    }
+    enc
+  }
+
+  #[test]
+  fn codec_roundtrips_mapped_and_unmapped_bytes() {
+    let enc = make_test_encoding();
+    let codec = EncodingCodec::from_encoding(&enc);
+    // "Ведроs" + unmapped byte 0xAB
+    let df_bytes = [194, 229, 228, 240, 238, b's', 0xAB];
+    let decoded = codec.decode(&df_bytes);
+    assert!(decoded.starts_with("Ведроs"));
+    assert_eq!(codec.encode(&decoded), Some(df_bytes.to_vec()));
+  }
+
+  #[test]
+  fn postprocessor_transforms_and_caches() {
+    let enc = make_test_encoding();
+    let script = r#"
+      local M = {}
+      function M.postprocess(text)
+        if text == "Ведроs" then
+          return "Вёдра"
+        end
+        return text
+      end
+      return M
+    "#;
+    let inner = Postprocessor::from_script(script, "test.lua", &enc).unwrap();
+    let pp = Postprocessor {
+      inner: Some(Mutex::new(inner)),
+    };
+
+    // "Ведроs" -> "Вёдра\0"
+    let out = pp.process_bytes(&[194, 229, 228, 240, 238, b's']);
+    assert_eq!(out, Some(vec![194, 184, 228, 240, 224, 0]));
+
+    // Unchanged string returns None
+    assert_eq!(pp.process_bytes(b"Remains"), None);
+    // Cached hit returns same result
+    assert_eq!(
+      pp.process_bytes(&[194, 229, 228, 240, 238, b's']),
+      Some(vec![194, 184, 228, 240, 224, 0])
+    );
+  }
+}

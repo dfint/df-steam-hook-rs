@@ -12,6 +12,7 @@ mod dictionary;
 mod encoding;
 mod hooks;
 mod offsets_search;
+mod postprocess;
 mod utils;
 mod watchdog;
 
