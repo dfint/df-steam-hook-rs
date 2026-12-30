@@ -10,7 +10,6 @@ use crate::constants::PATH_POSTPROCESS;
 use crate::encoding::Encoding;
 
 const MAX_CACHE_ENTRIES: usize = 16_384;
-const PUA_BASE: u32 = 0xE000;
 
 #[static_init::dynamic]
 pub static POSTPROCESSOR: Postprocessor = Postprocessor::new(PATH_POSTPROCESS, &CONFIG.encoding);
@@ -18,31 +17,47 @@ pub static POSTPROCESSOR: Postprocessor = Postprocessor::new(PATH_POSTPROCESS, &
 struct EncodingCodec {
   byte_to_char: [char; 256],
   char_to_byte: HashMap<char, u8>,
+  pua_base: u32,
 }
 
 impl EncodingCodec {
   fn from_encoding(encoding: &Encoding) -> Self {
+    let mut char_to_byte = HashMap::new();
+    for (&utf_le, &df_byte) in &encoding.utf {
+      if let Some(ch) = utf_key_to_char(utf_le) {
+        char_to_byte.insert(ch, df_byte);
+      }
+    }
+
+    // Pick a 128-codepoint Supplementary PUA-B slice that does not collide with any configured char.
+    let pua_base = (0x10_0000..=0x10_FF00)
+      .rev()
+      .step_by(0x100)
+      .find(|&base| {
+        (0x80u32..=0xFF).all(|offset| char::from_u32(base + offset).is_some_and(|ch| !char_to_byte.contains_key(&ch)))
+      })
+      .unwrap_or(0x10_FF00);
+
     let mut byte_to_char = core::array::from_fn(|i| {
       if i < 0x80 {
         i as u8 as char
       } else {
-        char::from_u32(PUA_BASE + i as u32).unwrap_or('\u{FFFD}')
+        char::from_u32(pua_base + i as u32).unwrap_or('\u{FFFD}')
       }
     });
-    let mut char_to_byte = HashMap::new();
 
     for (&utf_le, &df_byte) in &encoding.utf {
-      if let Some(ch) = utf_key_to_char(utf_le) {
-        if df_byte >= 0x80 {
+      if df_byte >= 0x80 {
+        if let Some(ch) = utf_key_to_char(utf_le) {
           byte_to_char[df_byte as usize] = ch;
         }
-        char_to_byte.insert(ch, df_byte);
       }
     }
 
     Self {
       byte_to_char,
       char_to_byte,
+      pua_base,
     }
   }
 
@@ -63,8 +78,8 @@ impl EncodingCodec {
         out.push(b);
       } else {
         let cp = ch as u32;
-        if (PUA_BASE + 0x80..=PUA_BASE + 0xFF).contains(&cp) {
-          out.push((cp - PUA_BASE) as u8);
+        if (self.pua_base + 0x80..=self.pua_base + 0xFF).contains(&cp) {
+          out.push((cp - self.pua_base) as u8);
         } else {
           return None;
         }
@@ -254,5 +269,18 @@ mod tests {
       pp.process_bytes(&[194, 229, 228, 240, 238, b's']),
       Some(vec![194, 184, 228, 240, 224, 0])
     );
+  }
+
+  #[test]
+  fn codec_avoids_collision_with_explicit_pua_mapping() {
+    let mut enc = Encoding::default();
+    enc.parsed = true;
+    let mut buf = [0u8; 4];
+    let _ = '\u{10FFAB}'.encode_utf8(&mut buf);
+    enc.utf.insert(u32::from_le_bytes(buf), 0xCD);
+
+    let codec = EncodingCodec::from_encoding(&enc);
+    let decoded = codec.decode(&[0xAB, 0xCD, b'a']);
+    assert_eq!(codec.encode(&decoded), Some(vec![0xAB, 0xCD, b'a']));
   }
 }
