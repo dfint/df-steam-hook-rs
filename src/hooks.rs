@@ -214,12 +214,12 @@ impl Drop for PostprocessGuard {
   }
 }
 
-unsafe fn make_cxxstring(mut bytes_with_nul: Vec<u8>) -> CxxString {
+unsafe fn with_cxxstring<R>(mut bytes_with_nul: Vec<u8>, f: impl FnOnce(*const u8) -> R) -> R {
   let len = bytes_with_nul.len().saturating_sub(1);
   if bytes_with_nul.capacity() < 16 {
     bytes_with_nul.reserve(16 - bytes_with_nul.len());
   }
-  let (ptr, _, _) = bytes_with_nul.into_raw_parts();
+  let ptr = bytes_with_nul.as_mut_ptr();
   let mut cxxstr = CxxString::new(ptr, len);
   #[cfg(target_os = "linux")]
   {
@@ -227,7 +227,7 @@ unsafe fn make_cxxstring(mut bytes_with_nul: Vec<u8>) -> CxxString {
       cxxstr.ptr = cxxstr.sso.buf.as_mut_ptr();
     }
   }
-  cxxstr
+  f(cxxstr.as_ptr())
 }
 
 fn translate_and_postprocess(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -252,10 +252,7 @@ fn addst(gps: usize, src: *const u8, justify: u8, space: u32) {
     };
     let s = CxxString::from_ptr(src);
     match translate_and_postprocess(s.to_bytes_without_nul()) {
-      Some(out) => {
-        let mut cxxstr = make_cxxstring(out);
-        original!(gps, cxxstr.as_ptr(), justify, space)
-      }
+      Some(out) => with_cxxstring(out, |ptr| original!(gps, ptr, justify, space)),
       None => original!(gps, src, justify, space),
     }
   }
@@ -270,10 +267,7 @@ fn addst_top(gps: usize, src: *const u8, justify: u8, space: u32) {
     };
     let s = CxxString::from_ptr(src);
     match translate_and_postprocess(s.to_bytes_without_nul()) {
-      Some(out) => {
-        let mut cxxstr = make_cxxstring(out);
-        original!(gps, cxxstr.as_ptr(), justify, space)
-      }
+      Some(out) => with_cxxstring(out, |ptr| original!(gps, ptr, justify, space)),
       None => original!(gps, src, justify, space),
     }
   }
@@ -288,10 +282,7 @@ fn addst_flag(gps: usize, src: *const u8, a3: usize, a4: usize, flag: u32) {
     };
     let s = CxxString::from_ptr(src);
     match translate_and_postprocess(s.to_bytes_without_nul()) {
-      Some(out) => {
-        let mut cxxstr = make_cxxstring(out);
-        original!(gps, cxxstr.as_ptr(), a3, a4, flag)
-      }
+      Some(out) => with_cxxstring(out, |ptr| original!(gps, ptr, a3, a4, flag)),
       None => original!(gps, src, a3, a4, flag),
     }
   }
@@ -307,8 +298,7 @@ fn add_string(vec: usize, src: *const u8) {
     let bytes = s.to_bytes_without_nul();
     if should_postprocess_add_string(bytes) {
       if let Some(out) = POSTPROCESSOR.process_bytes(bytes) {
-        let mut cxxstr = make_cxxstring(out);
-        return original!(vec, cxxstr.as_ptr());
+        return with_cxxstring(out, |ptr| original!(vec, ptr));
       }
     }
     original!(vec, src);
