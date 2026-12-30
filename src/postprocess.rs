@@ -162,6 +162,7 @@ impl Postprocessor {
 
   fn eval_uncached(inner: &PostprocessorInner, input: &[u8]) -> Option<Vec<u8>> {
     let utf8_in = inner.codec.decode(input);
+    log::debug!("postprocess input: {:?}", utf8_in);
     let func: Function = inner.lua.registry_value(&inner.func_key).ok()?;
     let utf8_out: String = match func.call(utf8_in.as_str()) {
       Ok(s) => s,
@@ -174,6 +175,8 @@ impl Postprocessor {
     if utf8_out == utf8_in {
       return None;
     }
+
+    log::debug!("postprocess output: {:?} -> {:?}", utf8_in, utf8_out);
 
     let mut df_out = match inner.codec.encode(&utf8_out) {
       Some(bytes) => bytes,
