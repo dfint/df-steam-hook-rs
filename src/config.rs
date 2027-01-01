@@ -111,8 +111,12 @@ impl Config {
     };
 
     let (offset_metadata, offset, symbol) = match (checksum, Self::parse_toml::<Offsets>(PATH_OFFSETS)) {
-      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum && Self::has_required_offsets(&o) => {
-        (o.metadata, o.offsets, o.symbols)
+      (Some(valid_checksum), Ok(o)) if o.metadata.checksum == valid_checksum => {
+        if Self::has_required_offsets(&o) {
+          (o.metadata, o.offsets, o.symbols)
+        } else {
+          Self::unsupported_offsets(valid_checksum, "Offsets file is outdated or incomplete.")
+        }
       }
       _ => Self::fallback_offsets(checksum),
     };
