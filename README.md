@@ -56,7 +56,7 @@ Copy:
 - or `target/release/dfint_hook.dll` to `dfhooks.dll` on Windows
 - [font](https://github.com/dfint/update-data/tree/main/store/fonts) to `data/art/curses_640x300.png`
 - [encoding](https://github.com/dfint/update-data/tree/main/store/encodings) to `dfint-data/encoding.toml`
-- [offsets](https://github.com/dfint/update-data/tree/main/store/offsets) to `dfint-data/offsets.toml`
+- [offsets](https://github.com/dfint/update-data/tree/main/store/offsets) to `dfint-data/offsets.toml` (optional: if missing or checksum mismatches, offsets are auto-detected; if an existing file matches the checksum but lacks newly required entries after a hook upgrade, the hook intentionally reports `"Offsets file is outdated or incomplete."` — update or delete `dfint-data/offsets.toml` to regenerate it)
 - [dictionary](https://github.com/dfint/autobuild/tree/main/translation_build/csv/) to `dfint-data/dictionary.csv`
 - [config](https://github.com/dfint/update-data/blob/main/store/config.toml) to `dfint-data/config.toml`
 

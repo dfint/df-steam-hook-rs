@@ -116,6 +116,8 @@ impl Config {
         if Self::has_required_offsets(&o) {
           (o.metadata, o.offsets, o.symbols)
         } else {
+          // Intentionally fail loudly instead of silently regenerating so outdated `offsets.toml`
+          // files are surfaced after hook upgrades; replace or delete `offsets.toml` to regenerate.
           Self::unsupported_offsets(valid_checksum, "Offsets file is outdated or incomplete.")
         }
       }
