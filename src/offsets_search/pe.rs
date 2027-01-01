@@ -13,6 +13,7 @@ pub enum PatternId {
   AddstFlag,
   AddString,
   SeparateString,
+  AddMarkupString,
   StandardStringEntry,
   UpperCaseString,
   LowerCaseString,
@@ -62,6 +63,11 @@ const RAW_PATTERNS: &[(PatternId, usize, &str)] = &[
     "48 89 5c 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 ?? 48 81 ec ?? ?? ?? ?? 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 ?? 4d 63 e0 48 8b f9 48 8b 35 ?? ?? ?? ?? 48 8b 1d ?? ?? ?? ?? 48 3b f3 74 ?? 48 8b ce e8 ?? ?? ?? ?? 48 83 c6 ?? 48 3b f3 75 ?? 48 8b 35 ?? ?? ?? ?? 48 89 35 ?? ?? ?? ?? 45 33 f6 4c 8b 47 ?? 4c 8b ff 48 83 7f ?? ?? 76 ?? 4c 8b 3f 4d 85 c0 74 ?? ba 0a 00 00 00",
   ),
   (
+    PatternId::AddMarkupString,
+    1,
+    "48 89 5c 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 ?? ?? ?? ?? 48 81 ec ?? ?? ?? ?? 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 ?? ?? ?? ?? 48 8b f9 48 89 4c 24 ?? 48 83 7a ?? ?? 75 ?? b9 02 06 00 00",
+  ),
+  (
     PatternId::StandardStringEntry,
     1,
     "40 53 56 57 41 56 48 83 ec ?? 80 3d ?? ?? ?? ?? ?? 49 8b d9 41 8b f0 48 63 fa 4c 8b f1 75 ?? ff 15 ?? ?? ?? ?? c6 05 ?? ?? ?? ?? ?? 4c 8b 13 4d 8b da 49 8b 42 ?? 44 0f b6 48 ?? 45 84 c9 75 ?? 48 8b c8 81 79 ?? ?? ?? ?? ?? 7d ?? 48 8b 49 ?? eb ??",
@@ -102,6 +108,7 @@ pub fn search_patterns(bytes: &[u8], rva_base: usize) -> Result<OffsetsValues> {
       PatternId::AddstFlag => values.addst_flag = Some(found[0]),
       PatternId::AddString => values.add_string = Some(found[0]),
       PatternId::SeparateString => values.separate_string = Some(found[0]),
+      PatternId::AddMarkupString => values.add_markup_string = Some(found[0]),
       PatternId::StandardStringEntry => values.standardstringentry = Some(found[0]),
       PatternId::UpperCaseString => values.upper_case_string = Some(found[0]),
       PatternId::LowerCaseString => {
@@ -180,6 +187,7 @@ mod tests {
         PatternId::AddstFlag => assert_eq!(result.addst_flag, Some(expected_rva)),
         PatternId::AddString => assert_eq!(result.add_string, Some(expected_rva)),
         PatternId::SeparateString => assert_eq!(result.separate_string, Some(expected_rva)),
+        PatternId::AddMarkupString => assert_eq!(result.add_markup_string, Some(expected_rva)),
         PatternId::StandardStringEntry => assert_eq!(result.standardstringentry, Some(expected_rva)),
         PatternId::UpperCaseString => assert_eq!(result.upper_case_string, Some(expected_rva)),
         PatternId::LowerCaseString => {
