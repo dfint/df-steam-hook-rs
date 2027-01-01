@@ -69,6 +69,8 @@ pub struct OffsetsValues {
   pub addst_top: Option<usize>,
   pub addst_flag: Option<usize>,
   pub add_string: Option<usize>,
+  pub separate_string: Option<usize>,
+  pub add_markup_string: Option<usize>,
   pub standardstringentry: Option<usize>,
   pub simplify_string: Option<usize>,
   pub upper_case_string: Option<usize>,
@@ -92,6 +94,7 @@ pub struct SymbolsValues {
   pub capitalize_string_first_word: Option<Vec<String>>,
   pub std_string_append: Option<Vec<String>>,
   pub std_string_assign: Option<Vec<String>>,
+  pub separate_string: Option<Vec<String>>,
   pub enabler: Option<Vec<String>>,
 }
 
@@ -113,6 +116,8 @@ impl Config {
         if Self::has_required_offsets(&o) {
           (o.metadata, o.offsets, o.symbols)
         } else {
+          // Intentionally fail loudly instead of silently regenerating so outdated `offsets.toml`
+          // files are surfaced after hook upgrades; replace or delete `offsets.toml` to regenerate.
           Self::unsupported_offsets(valid_checksum, "Offsets file is outdated or incomplete.")
         }
       }
@@ -207,7 +212,10 @@ impl Config {
           o.std_string_ctor,
           o.addst,
           o.addst_top,
+          o.addst_flag,
           o.add_string,
+          o.separate_string,
+          o.add_markup_string,
           o.standardstringentry,
           o.simplify_string,
           o.upper_case_string,
@@ -227,6 +235,7 @@ impl Config {
           s.enabler.as_ref(),
           s.std_string_append.as_ref(),
           s.std_string_assign.as_ref(),
+          s.separate_string.as_ref(),
           s.addst.as_ref(),
           s.addst_top.as_ref(),
           s.addst_flag.as_ref(),
@@ -522,6 +531,7 @@ mod required_offsets_tests {
       capitalize_string_first_word: pair(),
       std_string_append: pair(),
       std_string_assign: pair(),
+      separate_string: pair(),
       enabler: pair(),
     });
     assert!(Config::has_required_offsets(&offsets));
@@ -558,8 +568,10 @@ mod required_offsets_tests {
       std_string_ctor: Some(3),
       addst: Some(4),
       addst_top: Some(5),
-      addst_flag: None,
+      addst_flag: Some(16),
       add_string: Some(14),
+      separate_string: Some(15),
+      add_markup_string: Some(17),
       standardstringentry: Some(6),
       simplify_string: Some(7),
       upper_case_string: Some(8),
