@@ -32,6 +32,7 @@ pub unsafe fn attach_all() -> Result<()> {
     attach_addst_top()?;
     attach_addst_flag()?;
     attach_add_string()?;
+    attach_separate_string()?;
   }
   if CONFIG.settings.enable_search && CONFIG.encoding.parsed {
     attach_standardstringentry()?;
@@ -54,6 +55,7 @@ pub unsafe fn enable_translation() -> Result<()> {
   enable_addst_top()?;
   enable_addst_flag()?;
   enable_add_string()?;
+  enable_separate_string()?;
   Ok(())
 }
 
@@ -83,6 +85,7 @@ pub unsafe fn disable_translation() -> Result<()> {
   disable_addst_top()?;
   disable_addst_flag()?;
   disable_add_string()?;
+  disable_separate_string()?;
   Ok(())
 }
 
@@ -302,6 +305,24 @@ fn add_string(vec: usize, src: *const u8) {
       }
     }
     original!(vec, src);
+  }
+}
+
+#[cfg_attr(target_os = "windows", hook(by_offset))]
+#[cfg_attr(target_os = "linux", hook(by_symbol))]
+fn separate_string(src: *const u8, strs: usize, width: i32) {
+  unsafe {
+    let Some(_guard) = PostprocessGuard::enter() else {
+      return original!(src, strs, width);
+    };
+    let s = CxxString::from_ptr(src);
+    let bytes = s.to_bytes_without_nul();
+    if bytes.len() >= 4 && bytes.contains(&b' ') {
+      if let Some(out) = POSTPROCESSOR.process_bytes(bytes) {
+        return with_cxxstring(out, |ptr| original!(ptr, strs, width));
+      }
+    }
+    original!(src, strs, width);
   }
 }
 

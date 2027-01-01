@@ -153,6 +153,10 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
       "libg_src_lib.so",
       "_Z28capitalize_string_first_wordRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE",
     )),
+    separate_string: Some(pair(
+      "libg_src_lib.so",
+      "_Z15separate_stringRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEERSt6vectorIS4_SaIS4_EEi",
+    )),
   };
 
   for entry in [
@@ -168,6 +172,7 @@ pub fn find_linux_symbols() -> Result<(OffsetsValues, SymbolsValues)> {
     symbols.lower_case_string.as_ref(),
     symbols.capitalize_string_words.as_ref(),
     symbols.capitalize_string_first_word.as_ref(),
+    symbols.separate_string.as_ref(),
   ]
   .into_iter()
   .flatten()
